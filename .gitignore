@@ -16,3 +16,4 @@ mlruns/
 .DS_Store
 models/
 F5-TTS/
+models
