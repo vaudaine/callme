@@ -17,6 +17,7 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
+from xml.sax.saxutils import escape
 
 import numpy as np
 import uvicorn
@@ -25,6 +26,8 @@ from fastapi.responses import Response
 
 from callme.classification import parse_llm_response
 from callme.pipeline import create_pipeline_from_config
+from callme.rag import caller_id, chunk_conversation
+from callme.rag.service import CallerMemory
 from callme.voip.audio import float16k_to_mulaw8k, mulaw8k_to_float16k, rms
 
 logging.basicConfig(
@@ -42,6 +45,11 @@ GREETING_TEXT = (
 
 pipeline = None
 greeting_audio = None  # audio du message d'accueil, pré-synthétisé au démarrage
+memory = None  # mémoire des appelants (RAG) ; None si désactivée/indisponible
+
+# Requête générique pour récupérer le contexte d'un appelant au tout début
+# de l'appel (avant qu'il ait parlé) : on cherche son identité / motif habituel.
+MEMORY_START_QUERY = "Qui est cet appelant et quel est l'objet habituel de ses appels ?"
 
 # Clients "app" connectés en écoute du flux texte (transcription temps réel).
 # Connexions LÉGÈRES : aucun audio, juste de petits messages JSON.
@@ -68,14 +76,59 @@ async def broadcast_to_apps(message: dict) -> None:
         app_clients.discard(d)
 
 
+def _mask(value: str) -> str:
+    """Masque les chiffres d'un numéro pour les logs (RGPD).
+
+    Garde les 2 premiers et 2 derniers chiffres d'une suite, masque le reste.
+    Ex. ``tel:+33612345678`` -> ``tel:+33•••••••78``. Laisse les noms intacts.
+    """
+
+    def repl(m: re.Match) -> str:
+        digits = m.group(0)
+        if len(digits) <= 4:
+            return digits
+        return digits[:2] + "•" * (len(digits) - 4) + digits[-2:]
+
+    return re.sub(r"\d{3,}", repl, value)
+
+
+def _load_dotenv(path: str = ".env") -> None:
+    """Charge un fichier .env dans l'environnement (sans écraser l'existant).
+
+    Évite une dépendance à python-dotenv : lecture maison, tolérante.
+    """
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, _, value = line.partition("=")
+                os.environ.setdefault(key.strip(), value.strip())
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global pipeline, greeting_audio
+    _load_dotenv()
     log.info("Chargement du pipeline IA...")
     pipeline = create_pipeline_from_config(CONFIG_PATH)
     pipeline.load_all()
     greeting_audio = await pipeline.tts.synthesize(GREETING_TEXT)
     log.info("Pipeline prêt ✅ (accueil pré-synthétisé)")
+
+    # Mémoire des appelants (RAG) : activée si DATABASE_URL est présente.
+    # Repli gracieux : si le chargement échoue, le serveur continue SANS mémoire.
+    global memory
+    if os.environ.get("DATABASE_URL"):
+        try:
+            memory = CallerMemory.from_env()
+            log.info("🧠 Mémoire des appelants activée")
+        except Exception as e:
+            memory = None
+            log.warning(f"Mémoire indisponible, on continue sans : {e}")
+    else:
+        log.info("Mémoire des appelants désactivée (pas de DATABASE_URL)")
     yield
     pipeline.unload_all()
 
@@ -85,13 +138,21 @@ app = FastAPI(title="Callme VoIP Server", lifespan=lifespan)
 
 @app.post("/voice")
 async def voice_webhook(request: Request) -> Response:
-    """Webhook Twilio : renvoie le TwiML qui ouvre le flux WebSocket."""
+    """Webhook Twilio : renvoie le TwiML qui ouvre le flux WebSocket.
+
+    On transmet le numéro de l'appelant (``From``) au flux via un ``<Parameter>``,
+    pour pouvoir l'identifier et retrouver sa mémoire.
+    """
     host = request.headers.get("host")
+    form = await request.form()
+    from_number = escape(str(form.get("From", "")))
     twiml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<Response>\n"
         "    <Connect>\n"
-        f'        <Stream url="wss://{host}/twilio-stream" />\n'
+        f'        <Stream url="wss://{host}/twilio-stream">\n'
+        f'            <Parameter name="from" value="{from_number}" />\n'
+        "        </Stream>\n"
         "    </Connect>\n"
         "</Response>"
     )
@@ -107,6 +168,7 @@ async def twilio_stream(ws: WebSocket) -> None:
     pipeline.new_call()
 
     stream_sid = None
+    caller_phone = ""  # numéro de l'appelant (depuis le Parameter Twilio)
     audio_buffer: list[np.ndarray] = []
     in_speech = False
     silence_count = 0
@@ -203,6 +265,21 @@ async def twilio_stream(ws: WebSocket) -> None:
                 {"type": "transcript", "speaker": "caller", "text": text}
             )
 
+            # VRAI RAG : on récupère les souvenirs pertinents pour CE que vient de
+            # dire l'appelant (requête = sa phrase), puis on les injecte AVANT que
+            # le LLM ne réponde. C'est ça qui permet de retrouver "le vin", etc.
+            if memory and caller_phone and text.strip():
+                try:
+                    cid = caller_id(caller_phone, None)
+                    if cid:
+                        recalled = memory.recall(cid, text)
+                        if recalled:
+                            pipeline.llm.call_context = recalled["context"]
+                            preview = _mask(recalled["context"].replace("\n", " "))
+                            log.info(f"   ↳ souvenirs (tour) : {preview[:200]}…")
+                except Exception as e:
+                    log.warning(f"Récupération mémoire (tour) échouée : {e}")
+
         async def on_response_chunk(token: str) -> None:
             response_tokens.append(token)
             await speak_streaming("".join(response_tokens))
@@ -271,7 +348,32 @@ async def twilio_stream(ws: WebSocket) -> None:
 
             if event == "start":
                 stream_sid = data["start"]["streamSid"]
-                log.info(f"Stream démarré : {stream_sid}")
+                caller_phone = data["start"].get("customParameters", {}).get("from", "")
+                log.info(
+                    f"Stream démarré : {stream_sid} | appelant : {_mask(caller_phone) if caller_phone else '?'}"
+                )
+
+                # Mémoire : si on connaît le numéro, on injecte ses souvenirs
+                # dans le prompt. C'est le LLM qui salue naturellement (pas
+                # d'accueil codé en dur, qui sonnait robotique). La récupération
+                # fine, pilotée par la question, se fait ensuite à chaque tour.
+                if memory and caller_phone:
+                    cid = caller_id(caller_phone, None)
+                    if cid:
+                        try:
+                            recalled = memory.recall(cid, MEMORY_START_QUERY)
+                            if recalled:
+                                pipeline.llm.reset_conversation(
+                                    extra_context=recalled["context"]
+                                )
+                                log.info(
+                                    f"🧠 Appelant reconnu — souvenirs injectés ({_mask(cid)})"
+                                )
+                                preview = _mask(recalled["context"].replace("\n", " "))
+                                log.info(f"   ↳ contexte : {preview[:300]}…")
+                        except Exception as e:
+                            log.warning(f"Récupération mémoire échouée : {e}")
+
                 audio = greeting_audio
                 if audio is None:
                     audio = await pipeline.tts.synthesize(GREETING_TEXT)
@@ -328,6 +430,27 @@ async def twilio_stream(ws: WebSocket) -> None:
                     "conversation": conversation,
                 }
             )
+
+        # Indexation dans la mémoire : on identifie l'appelant par son numéro
+        # (prioritaire) ou son nom déclaré. Sans aucun des deux : on n'indexe pas.
+        if memory and conversation:
+            cid = caller_id(caller_phone, last_call_info["interlocuteur"])
+            if cid:
+                try:
+                    records = chunk_conversation(
+                        conversation,
+                        caller_id=cid,
+                        call_type=last_call_info["call_type"],
+                        interlocuteur=last_call_info["interlocuteur"],
+                        objet=last_call_info["objet"],
+                    )
+                    n = memory.index_records(records)
+                    log.info(f"🧠 {n} souvenir(s) mémorisé(s) pour {_mask(cid)}")
+                except Exception as e:
+                    log.warning(f"Indexation mémoire échouée : {e}")
+            else:
+                log.info("Appelant non identifiable — pas de mémorisation")
+
         log.info("Session VoIP terminée")
         log.info("=" * 50)
 

@@ -39,6 +39,7 @@ pipeline = [
 # Brique RAG (mémoire des appelants) — installée à la demande
 rag = [
     "llama-index-core>=0.11",
+    "llama-index-embeddings-huggingface>=0.3",
     "llama-index-vector-stores-postgres>=0.2",
     "sentence-transformers>=3.0",
     "psycopg[binary]>=3.1",
@@ -79,7 +80,7 @@ markers = [
 [tool.coverage.run]
 source = ["callme"]
 branch = true
-omit = ["src/callme/pipeline/*"]
+omit = ["src/callme/pipeline/*", "src/callme/rag/service.py"]
 
 [tool.coverage.report]
 show_missing = true

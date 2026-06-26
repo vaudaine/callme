@@ -1,5 +1,7 @@
 from typing import AsyncGenerator
+
 from llama_cpp import Llama
+
 from .base import BaseLLM
 
 
@@ -31,6 +33,9 @@ class MistralLLM(BaseLLM):
         # Historique pour garder le contexte de la conversation
         self.history = []
 
+        # Contexte mémoire injecté pour l'appel en cours (souvenirs RAG)
+        self.call_context = ""
+
     def load(self) -> None:
         print(f"[LLM] Chargement Mistral 7B depuis {self.model_path}...")
         self.model = Llama(
@@ -45,9 +50,13 @@ class MistralLLM(BaseLLM):
         self.model = None
         print("[LLM] Modèle déchargé")
 
-    def reset_conversation(self) -> None:
-        """Réinitialise la conversation (ex: nouvel appel)."""
+    def reset_conversation(self, extra_context: str = "") -> None:
+        """Réinitialise la conversation (ex: nouvel appel).
+
+        extra_context : souvenirs de l'appelant à injecter dans le prompt système.
+        """
         self.history = []
+        self.call_context = extra_context
         print("[LLM] Conversation réinitialisée")
 
     def _build_prompt(self, user_text: str) -> str:
@@ -55,7 +64,10 @@ class MistralLLM(BaseLLM):
         Construit le prompt au format Mistral Instruct.
         Format : <s>[INST] <<SYS>>system<</SYS>> user [/INST] assistant </s>
         """
-        prompt = f"<s>[INST] <<SYS>>\n{self.system_prompt}\n<</SYS>>\n\n"
+        system_block = self.system_prompt
+        if self.call_context:
+            system_block += f"\n\n{self.call_context}"
+        prompt = f"<s>[INST] <<SYS>>\n{system_block}\n<</SYS>>\n\n"
 
         # Ajoute l'historique de conversation
         for i, (user, assistant) in enumerate(self.history):

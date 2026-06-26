@@ -32,8 +32,8 @@ class BaseLLM(ABC):
         pass
 
     @abstractmethod
-    def reset_conversation(self) -> None:
-        """Réinitialise l'historique de conversation."""
+    def reset_conversation(self, extra_context: str = "") -> None:
+        """Réinitialise l'historique. extra_context : mémoire injectée pour l'appel."""
         pass
 
     @abstractmethod
