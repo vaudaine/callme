@@ -1,0 +1,1 @@
+"""Brique pipeline (à venir)."""
