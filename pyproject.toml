@@ -25,6 +25,18 @@ dev = [
     "ruff>=0.6",
     "pre-commit>=3.7",
 ]
+# Runtime du pipeline IA (STT/LLM/TTS). Partie pip-propre uniquement.
+# torch (+cuXXX) et llama-cpp-python (compilé CUDA) s'installent via
+# scripts/install.sh — ils ne sont pas exprimables proprement ici.
+pipeline = [
+    "numpy<2.0",            # F5-TTS exige numpy < 2.0
+    "faster-whisper==1.0.3",
+    "kokoro==0.9.4",
+    "soundfile>=0.12",
+    "sounddevice>=0.4",
+    "librosa>=0.10",
+]
+# Brique RAG (mémoire des appelants) — installée à la demande
 rag = [
     "llama-index-core>=0.11",
     "llama-index-vector-stores-postgres>=0.2",
@@ -39,6 +51,15 @@ packages = ["src/callme"]
 line-length = 88
 target-version = "py311"
 src = ["src", "tests"]
+# Code ML migré (pipeline.py + stt/llm/tts) : conservé tel quel, à nettoyer
+# plus tard. On ne laisse pas le linter réécrire la logique de service.
+extend-exclude = [
+    "src/callme/pipeline/factory.py",
+    "src/callme/pipeline/stt",
+    "src/callme/pipeline/llm",
+    "src/callme/pipeline/tts",
+    "scripts",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "C4"]
@@ -58,6 +79,7 @@ markers = [
 [tool.coverage.run]
 source = ["callme"]
 branch = true
+omit = ["src/callme/pipeline/*"]
 
 [tool.coverage.report]
 show_missing = true

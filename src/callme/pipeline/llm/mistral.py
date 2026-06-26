@@ -1,0 +1,116 @@
+from typing import AsyncGenerator
+from llama_cpp import Llama
+from .base import BaseLLM
+
+
+class MistralLLM(BaseLLM):
+    """
+    Implémentation LLM basée sur Mistral 7B via llama-cpp-python.
+    Installe avec : pip install llama-cpp-python
+    Modèle : https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.3
+    (prendre la version .gguf Q4_K_M)
+    """
+
+    def __init__(
+        self,
+        model_path: str,
+        system_prompt: str,
+        n_gpu_layers: int = -1,
+        n_ctx: int = 2048,
+        max_tokens: int = 150,
+        temperature: float = 0.7
+    ):
+        self.model_path = model_path
+        self.system_prompt = system_prompt
+        self.n_gpu_layers = n_gpu_layers
+        self.n_ctx = n_ctx
+        self.max_tokens = max_tokens
+        self.temperature = temperature
+        self.model = None
+
+        # Historique pour garder le contexte de la conversation
+        self.history = []
+
+    def load(self) -> None:
+        print(f"[LLM] Chargement Mistral 7B depuis {self.model_path}...")
+        self.model = Llama(
+            model_path=self.model_path,
+            n_gpu_layers=self.n_gpu_layers,
+            n_ctx=self.n_ctx,
+            verbose=False
+        )
+        print("[LLM] Modèle chargé ✅")
+
+    def unload(self) -> None:
+        self.model = None
+        print("[LLM] Modèle déchargé")
+
+    def reset_conversation(self) -> None:
+        """Réinitialise la conversation (ex: nouvel appel)."""
+        self.history = []
+        print("[LLM] Conversation réinitialisée")
+
+    def _build_prompt(self, user_text: str) -> str:
+        """
+        Construit le prompt au format Mistral Instruct.
+        Format : <s>[INST] <<SYS>>system<</SYS>> user [/INST] assistant </s>
+        """
+        prompt = f"<s>[INST] <<SYS>>\n{self.system_prompt}\n<</SYS>>\n\n"
+
+        # Ajoute l'historique de conversation
+        for i, (user, assistant) in enumerate(self.history):
+            if i == 0:
+                prompt += f"{user} [/INST] {assistant} </s>"
+            else:
+                prompt += f"<s>[INST] {user} [/INST] {assistant} </s>"
+
+        # Message actuel
+        if self.history:
+            prompt += f"<s>[INST] {user_text} [/INST]"
+        else:
+            prompt += f"{user_text} [/INST]"
+
+        return prompt
+
+    async def generate(self, user_text: str) -> str:
+        """Génère une réponse complète."""
+        if self.model is None:
+            raise RuntimeError("Modèle non chargé. Appelle load() d'abord.")
+
+        prompt = self._build_prompt(user_text)
+
+        output = self.model(
+            prompt,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+            stop=["</s>", "[INST]"]
+        )
+
+        response = output["choices"][0]["text"].strip()
+
+        # Mémorise l'échange
+        self.history.append((user_text, response))
+
+        return response
+
+    async def generate_stream(self, user_text: str) -> AsyncGenerator[str, None]:
+        """Génère token par token pour démarrer le TTS au plus tôt."""
+        if self.model is None:
+            raise RuntimeError("Modèle non chargé.")
+
+        prompt = self._build_prompt(user_text)
+        full_response = ""
+
+        for token in self.model(
+            prompt,
+            max_tokens=self.max_tokens,
+            temperature=self.temperature,
+            stop=["</s>", "[INST]"],
+            stream=True
+        ):
+            text = token["choices"][0]["text"]
+            full_response += text
+            yield text
+
+        # Mémorise l'échange complet à la fin
+        self.history.append((user_text, full_response.strip()))

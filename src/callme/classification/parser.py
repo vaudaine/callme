@@ -1,63 +1,71 @@
-"""Parsing de la réponse du LLM de classification d'appels.
-
-Le LLM répond en deux parties séparées par une ligne ``###`` :
-
-    <phrase parlée à l'appelant>
-    ###
-    TYPE: demarchage|frauduleux|legitime|inconnu
-    INTERLOCUTEUR: ...
-    OBJET: ...
-    ACTION: continuer|raccrocher
-
-Ce module isole le parsing dans une fonction pure (sans effet de bord), ce qui
-le rend trivial à tester unitairement et réutilisable côté serveur VoIP.
-"""
+"""Parsing de la réponse du LLM en partie parlée + métadonnées de classification."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 
-#: Types d'appel reconnus par le système de classification.
-VALID_TYPES: frozenset[str] = frozenset(
-    {"demarchage", "frauduleux", "legitime", "inconnu"}
-)
+DELIMITER = "###"
 
-#: Actions possibles décidées par le LLM.
-VALID_ACTIONS: frozenset[str] = frozenset({"continuer", "raccrocher"})
 
-_UNKNOWN = "inconnu"
+class CallType(StrEnum):
+    """Classification de l'appel produite par l'assistant."""
+
+    DEMARCHAGE = "demarchage"
+    FRAUDULEUX = "frauduleux"
+    LEGITIME = "legitime"
+    INCONNU = "inconnu"
+
+    @classmethod
+    def coerce(cls, value: str) -> CallType:
+        """Convertit une chaîne en CallType, avec repli sur INCONNU."""
+        try:
+            return cls(value.strip().lower())
+        except ValueError:
+            return cls.INCONNU
+
+
+class Action(StrEnum):
+    """Action à effectuer à l'issue du tour de parole."""
+
+    CONTINUER = "continuer"
+    RACCROCHER = "raccrocher"
+
+    @classmethod
+    def coerce(cls, value: str) -> Action:
+        """Convertit une chaîne en Action, avec repli sur CONTINUER."""
+        try:
+            return cls(value.strip().lower())
+        except ValueError:
+            return cls.CONTINUER
 
 
 @dataclass(frozen=True)
-class ParsedResponse:
-    """Résultat structuré du parsing d'une réponse du LLM."""
+class LLMResponse:
+    """Réponse structurée de l'assistant pour un tour de parole."""
 
     spoken: str
-    type: str
+    call_type: CallType
     interlocuteur: str
     objet: str
-    action: str
+    action: Action
 
     @property
-    def should_hang_up(self) -> bool:
-        """Vrai si le LLM demande de raccrocher."""
-        return self.action == "raccrocher"
+    def should_hangup(self) -> bool:
+        """Vrai si l'assistant a décidé de raccrocher."""
+        return self.action is Action.RACCROCHER
 
 
-def parse_llm_response(raw: str) -> ParsedResponse:
-    """Sépare la phrase parlée des métadonnées autour de ``###``.
-
-    Robuste par construction : tolère l'absence de ``###`` (tout devient parlé),
-    les valeurs contenant un ``:`` (ex. ``14:30``) et les lignes parasites.
-    """
+def parse_llm_response(raw: str) -> LLMResponse:
+    """Découpe la réponse brute du LLM autour de ``###`` (robuste aux formats imparfaits)."""
     spoken = ""
-    call_type = _UNKNOWN
-    interlocuteur = _UNKNOWN
-    objet = _UNKNOWN
-    action = "continuer"
+    call_type = CallType.INCONNU
+    interlocuteur = "inconnu"
+    objet = "inconnu"
+    action = Action.CONTINUER
 
-    if "###" in raw:
-        spoken_part, meta_part = raw.split("###", 1)
+    if DELIMITER in raw:
+        spoken_part, meta_part = raw.split(DELIMITER, 1)
         spoken = spoken_part.strip()
         for line in meta_part.splitlines():
             line = line.strip()
@@ -67,19 +75,19 @@ def parse_llm_response(raw: str) -> ParsedResponse:
             key = key.strip().upper()
             value = value.strip()
             if key == "TYPE":
-                call_type = value.lower()
+                call_type = CallType.coerce(value)
             elif key == "INTERLOCUTEUR":
-                interlocuteur = value
+                interlocuteur = value or "inconnu"
             elif key == "OBJET":
-                objet = value
+                objet = value or "inconnu"
             elif key == "ACTION":
-                action = value.lower()
+                action = Action.coerce(value)
     else:
         spoken = raw.strip()
 
-    return ParsedResponse(
+    return LLMResponse(
         spoken=spoken,
-        type=call_type,
+        call_type=call_type,
         interlocuteur=interlocuteur,
         objet=objet,
         action=action,

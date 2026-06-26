@@ -1,9 +1,4 @@
-"""Conversions audio entre le format Twilio (mu-law 8 kHz) et le pipeline
-(float32 16 kHz), plus une mesure d'énergie (RMS) pour la détection de parole.
-
-``audioop`` fait partie de la stdlib jusqu'à Python 3.12 ; sur 3.13+ il faut
-le paquet ``audioop-lts``. L'import ci-dessous gère les deux cas.
-"""
+"""Conversions audio Twilio (mu-law 8 kHz) <-> pipeline (float32 16 kHz) + RMS."""
 
 from __future__ import annotations
 

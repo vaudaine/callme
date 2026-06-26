@@ -1,71 +1,78 @@
-"""Tests unitaires du parsing de la reponse du LLM."""
+"""Tests du parsing de la réponse LLM (partie parlée + classification)."""
 
 from __future__ import annotations
 
-from callme.classification.parser import parse_llm_response
+from callme.classification import Action, CallType, parse_llm_response
 
 
 def test_demarchage_complet() -> None:
     raw = (
-        "Merci de votre appel, mais nous ne sommes pas interesses. Bonne journee.\n"
+        "Merci, mais nous ne sommes pas intéressés. Bonne journée.\n"
         "###\n"
         "TYPE: demarchage\n"
-        "INTERLOCUTEUR: vendeur de fenetres\n"
-        "OBJET: demarchage renovation\n"
+        "INTERLOCUTEUR: vendeur de fenêtres\n"
+        "OBJET: démarchage rénovation\n"
         "ACTION: raccrocher\n"
     )
-    parsed = parse_llm_response(raw)
-    assert parsed.spoken.startswith("Merci de votre appel")
-    assert parsed.type == "demarchage"
-    assert parsed.interlocuteur == "vendeur de fenetres"
-    assert parsed.objet == "demarchage renovation"
-    assert parsed.action == "raccrocher"
-    assert parsed.should_hang_up is True
+    r = parse_llm_response(raw)
+    assert r.spoken == "Merci, mais nous ne sommes pas intéressés. Bonne journée."
+    assert r.call_type is CallType.DEMARCHAGE
+    assert r.interlocuteur == "vendeur de fenêtres"
+    assert r.objet == "démarchage rénovation"
+    assert r.action is Action.RACCROCHER
+    assert r.should_hangup is True
 
 
-def test_fraude_phrase_parlee_vide() -> None:
-    raw = "\n###\nTYPE: frauduleux\nINTERLOCUTEUR: faux conseiller\nOBJET: arnaque\nACTION: raccrocher"
-    parsed = parse_llm_response(raw)
-    assert parsed.spoken == ""
-    assert parsed.type == "frauduleux"
-    assert parsed.should_hang_up is True
+def test_fraude_sans_parole() -> None:
+    raw = "\n###\nTYPE: frauduleux\nACTION: raccrocher\n"
+    r = parse_llm_response(raw)
+    assert r.spoken == ""
+    assert r.call_type is CallType.FRAUDULEUX
+    assert r.should_hangup is True
 
 
-def test_sans_delimiteur_fallback() -> None:
-    raw = "Bonjour, qui etes-vous ?"
-    parsed = parse_llm_response(raw)
-    assert parsed.spoken == "Bonjour, qui etes-vous ?"
-    assert parsed.type == "inconnu"
-    assert parsed.action == "continuer"
-    assert parsed.should_hang_up is False
-
-
-def test_champs_manquants_valeurs_par_defaut() -> None:
-    raw = "Bonjour Paul.\n###\nTYPE: legitime\nACTION: continuer"
-    parsed = parse_llm_response(raw)
-    assert parsed.type == "legitime"
-    assert parsed.interlocuteur == "inconnu"
-    assert parsed.objet == "inconnu"
-
-
-def test_valeur_contenant_deux_points() -> None:
+def test_legitime_continue() -> None:
     raw = (
-        "D accord.\n###\nTYPE: legitime\nOBJET: rendez-vous a 14:30\nACTION: continuer"
+        "Bonjour Paul, je transmets votre message.\n###\n"
+        "TYPE: legitime\nINTERLOCUTEUR: Paul\nOBJET: parler à Marie\nACTION: continuer"
     )
-    parsed = parse_llm_response(raw)
-    assert parsed.objet == "rendez-vous a 14:30"
+    r = parse_llm_response(raw)
+    assert r.call_type is CallType.LEGITIME
+    assert r.interlocuteur == "Paul"
+    assert r.action is Action.CONTINUER
+    assert r.should_hangup is False
 
 
-def test_insensible_a_la_casse_des_cles() -> None:
-    raw = "Salut.\n###\ntype: legitime\ninterlocuteur: Marie\naction: CONTINUER"
-    parsed = parse_llm_response(raw)
-    assert parsed.type == "legitime"
-    assert parsed.interlocuteur == "Marie"
-    assert parsed.action == "continuer"
+def test_sans_delimiteur_tout_parle() -> None:
+    raw = "Bonjour, qui êtes-vous ?"
+    r = parse_llm_response(raw)
+    assert r.spoken == "Bonjour, qui êtes-vous ?"
+    assert r.call_type is CallType.INCONNU
+    assert r.action is Action.CONTINUER
 
 
-def test_lignes_vides_et_parasites_ignorees() -> None:
-    raw = "Bonjour.\n###\n\nTYPE: inconnu\n\n   \nOBJET: indetermine\n"
-    parsed = parse_llm_response(raw)
-    assert parsed.type == "inconnu"
-    assert parsed.objet == "indetermine"
+def test_type_inconnu_est_coerce() -> None:
+    raw = "Heu.\n###\nTYPE: bizarre\nACTION: nawak\n"
+    r = parse_llm_response(raw)
+    assert r.call_type is CallType.INCONNU
+    assert r.action is Action.CONTINUER
+
+
+def test_casse_et_espaces_ignores() -> None:
+    raw = "Ok.\n###\n  type :  LEGITIME  \n  action : RACCROCHER \n"
+    r = parse_llm_response(raw)
+    assert r.call_type is CallType.LEGITIME
+    assert r.action is Action.RACCROCHER
+
+
+def test_lignes_meta_malformees_ignorees() -> None:
+    raw = "Ok.\n###\nune ligne sans deux-points\nTYPE: legitime\n\n"
+    r = parse_llm_response(raw)
+    assert r.call_type is CallType.LEGITIME
+
+
+def test_champs_absents_valent_inconnu() -> None:
+    raw = "Ok.\n###\nTYPE: legitime\n"
+    r = parse_llm_response(raw)
+    assert r.interlocuteur == "inconnu"
+    assert r.objet == "inconnu"

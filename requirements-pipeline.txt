@@ -1,0 +1,56 @@
+# ============================================================
+#  Callme - requirements.txt (Linux/WSL)
+#
+#  Géré par install.sh dans cet ordre :
+#       1. Dépendances système (apt)
+#       2. venv Python 3.11
+#       3. numpy < 2.0
+#       4. PyTorch 2.9.0 + CUDA 12.8
+#       5. F5-TTS via git clone + pip install -e ".[train]"
+#       6. Ce fichier (pip install -r requirements.txt)
+#       7. llama-cpp-python (compilé avec CUDA)
+#
+#  Adapte cu128 si nécessaire :
+#       CUDA 12.1 -> cu121
+#       CUDA 12.4 -> cu124
+#       CUDA 12.8 -> cu128 (défaut)
+# ============================================================
+
+# -- STT : faster-whisper -------------------------------------
+faster-whisper==1.0.3
+
+# -- LLM : llama-cpp-python avec CUDA -------------------------
+# Géré par install.sh (compilation CUDA via CMAKE_ARGS)
+# llama-cpp-python
+
+# -- TTS : F5-TTS (depuis les sources pour le fine-tuning) ----
+# Géré par install.sh :
+#   git clone https://github.com/SWivid/F5-TTS.git
+#   cd F5-TTS && pip install -e ".[train]"
+# f5-tts
+
+# -- Fine-tuning F5-TTS : dépendances supplémentaires ---------
+# Certaines sont déjà tirées par f5_tts[train], listées ici
+# pour forcer les versions et éviter les régressions.
+accelerate>=0.33.0          # entraînement multi-GPU / mixed-precision
+datasets>=2.20.0            # chargement jeux de données HuggingFace
+transformers>=4.44.0        # tokenizers et schedulers
+tensorboard>=2.17.0         # suivi des métriques d'entraînement
+wandb                       # suivi optionnel Weights & Biases
+librosa>=0.10.0             # chargement audio et rééchantillonnage
+pandas>=2.0.0               # gestion fichiers CSV de métadonnées
+click>=8.1.0                # interface CLI des scripts de fine-tuning
+
+# -- Serveur WebSocket ----------------------------------------
+fastapi>=0.115.2,<1.0
+uvicorn[standard]==0.30.1
+websockets==12.0
+python-multipart>=0.0.18
+starlette>=0.40.0,<1.0
+
+# -- Audio ----------------------------------------------------
+soundfile==0.12.1
+sounddevice==0.4.6
+
+# -- Config ---------------------------------------------------
+pyyaml==6.0.1

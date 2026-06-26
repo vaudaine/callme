@@ -35,6 +35,23 @@ make cov            # tests + couverture
 make run            # serveur VoIP (uvicorn, port 8080)
 ```
 
+## Pipeline IA (runtime lourd)
+
+Le pipeline STT/LLM/TTS (`src/callme/pipeline/`) nécessite une stack CUDA
+(torch, llama-cpp-python compilé, faster-whisper, kokoro). Elle s'installe à
+part de la partie légère :
+
+```bash
+# Stack CUDA complète (torch, llama.cpp, F5-TTS...) — Linux/WSL + GPU NVIDIA
+bash scripts/install.sh
+
+# Partie pip-propre du pipeline (sans CUDA)
+pip install -e ".[pipeline]"
+```
+
+Place le modèle Mistral dans `models/` et lance `make run`. Le client de test
+`scripts/watch_transcript.py` affiche la transcription en direct sans l'app.
+
 ## Structure du dépôt
 
 ```

@@ -1,6 +1,6 @@
 .PHONY: install lint format test cov run docker hooks clean
 
-PYTHON := python
+PYTHON := python3
 PIP    := $(PYTHON) -m pip
 
 install:        ## Installe le projet + outils de dev

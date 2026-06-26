@@ -1,4 +1,4 @@
-"""Tests des conversions audio µ-law <-> float et de la mesure RMS."""
+"""Tests des conversions audio mu-law <-> float et de la mesure RMS."""
 
 from __future__ import annotations
 
@@ -33,14 +33,11 @@ def test_rms_detecte_parole_vs_silence() -> None:
 def test_roundtrip_mulaw_preserve_la_forme() -> None:
     t = np.linspace(0, 1, 16000, endpoint=False)
     original = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
-
     payload = audio.float16k_to_mulaw8k(original)
     assert isinstance(payload, str) and len(payload) > 0
-
     decoded = audio.mulaw8k_to_float16k(payload)
     assert decoded.dtype == np.float32
     assert abs(len(decoded) - len(original)) <= 4
-
     n = min(len(decoded), len(original))
     corr = np.corrcoef(original[:n], decoded[:n])[0, 1]
     assert corr > 0.9

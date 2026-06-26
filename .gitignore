@@ -14,3 +14,5 @@ build/
 *.egg-info/
 mlruns/
 .DS_Store
+models/
+F5-TTS/
