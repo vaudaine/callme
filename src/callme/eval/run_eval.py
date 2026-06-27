@@ -26,20 +26,22 @@ DEFAULT_DATASET = Path(__file__).parent / "datasets" / "classification_cases.jso
 
 
 def _make_classifier(pipeline):
-    """Renvoie une fonction transcription -> type d'appel, via le vrai LLM."""
+    """Renvoie une fonction transcription -> (type d'appel, action), via le LLM."""
 
-    def classify(transcript: str) -> str:
+    def classify(transcript: str) -> tuple[str, str]:
         pipeline.llm.reset_conversation()
         raw = asyncio.run(pipeline.llm.generate(transcript))
-        return parse_llm_response(raw).call_type.value
+        parsed = parse_llm_response(raw)
+        return parsed.call_type.value, parsed.action.value
 
     return classify
 
 
 def _print_report(res: dict) -> None:
     print("\n=== Évaluation classification ===")
-    print(f"Cas évalués : {res['n']}")
-    print(f"Exactitude  : {res['accuracy']:.1%}\n")
+    print(f"Cas évalués       : {res['n']}")
+    print(f"Exactitude type   : {res['accuracy']:.1%}")
+    print(f"Exactitude action : {res['action_accuracy']:.1%}\n")
     print("Par classe (précision / rappel / F1) :")
     for label in [*LABELS, "macro"]:
         m = res["per_class"][label]
@@ -53,6 +55,14 @@ def _print_report(res: dict) -> None:
         row = res["confusion"][true_label]
         cells = " ".join(f"{row[p]:>9d}" for p in LABELS)
         print(f"  {true_label:9s} {cells}")
+
+    # Les erreurs sont le plus instructif : on les liste.
+    errors = [p for p in res["predictions"] if p["gold"] != p["pred"]]
+    if errors:
+        print(f"\nErreurs ({len(errors)}) :")
+        for e in errors:
+            extrait = e["transcript"][:70]
+            print(f"  [{e['gold']} → {e['pred']}] {extrait}…")
 
 
 def main() -> None:

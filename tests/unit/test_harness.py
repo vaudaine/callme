@@ -9,23 +9,44 @@ LABELS = ["demarchage", "frauduleux", "legitime"]
 
 def test_evaluate_classification_parfait() -> None:
     cases = [
-        {"transcript": "pub", "expected_type": "demarchage"},
-        {"transcript": "arnaque", "expected_type": "frauduleux"},
+        {
+            "transcript": "pub",
+            "expected_type": "demarchage",
+            "expected_action": "raccrocher",
+        },
+        {
+            "transcript": "arnaque",
+            "expected_type": "frauduleux",
+            "expected_action": "raccrocher",
+        },
     ]
-    table = {"pub": "demarchage", "arnaque": "frauduleux"}
+    table = {
+        "pub": ("demarchage", "raccrocher"),
+        "arnaque": ("frauduleux", "raccrocher"),
+    }
     res = evaluate_classification(lambda t: table[t], cases, LABELS)
     assert res["accuracy"] == 1.0
+    assert res["action_accuracy"] == 1.0
     assert res["n"] == 2
 
 
 def test_evaluate_classification_avec_erreur() -> None:
     cases = [
-        {"transcript": "pub", "expected_type": "demarchage"},
-        {"transcript": "ami", "expected_type": "legitime"},
+        {
+            "transcript": "pub",
+            "expected_type": "demarchage",
+            "expected_action": "raccrocher",
+        },
+        {
+            "transcript": "ami",
+            "expected_type": "legitime",
+            "expected_action": "continuer",
+        },
     ]
-    # Tout classé "demarchage" -> 1 bon sur 2
-    res = evaluate_classification(lambda t: "demarchage", cases, LABELS)
+    # Tout classé "demarchage"/"raccrocher" -> type 1/2, action 1/2
+    res = evaluate_classification(lambda t: ("demarchage", "raccrocher"), cases, LABELS)
     assert res["accuracy"] == 0.5
+    assert res["action_accuracy"] == 0.5
 
 
 def test_evaluate_retrieval() -> None:

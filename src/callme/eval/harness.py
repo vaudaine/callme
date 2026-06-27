@@ -11,8 +11,8 @@ from collections.abc import Callable, Sequence
 
 from callme.eval import metrics
 
-# Un prédicteur de classification : transcription -> type d'appel (str).
-ClassifyFn = Callable[[str], str]
+# Un prédicteur de classification : transcription -> (type d'appel, action).
+ClassifyFn = Callable[[str], tuple[str, str]]
 # Un récupérateur : requête -> liste d'identifiants de souvenirs (ordonnée).
 RetrieveFn = Callable[[str], Sequence[str]]
 
@@ -22,18 +22,30 @@ def evaluate_classification(
     cases: Sequence[dict],
     labels: Sequence[str],
 ) -> dict:
-    """Évalue la classification sur des cas ``{transcript, expected_type}``.
+    """Évalue la classification sur des cas ``{transcript, expected_type, expected_action}``.
 
-    Renvoie exactitude, métriques par classe et matrice de confusion.
+    Le prédicteur renvoie ``(type, action)``. On mesure l'exactitude du **type**
+    (avec P/R/F1 et matrice de confusion) ET l'exactitude de l'**action**
+    (raccrocher/continuer) — distinctes, car le modèle peut réussir l'une et
+    rater l'autre.
     """
-    gold = [c["expected_type"] for c in cases]
-    pred = [classify(c["transcript"]) for c in cases]
+    gold_type = [c["expected_type"] for c in cases]
+    gold_action = [c.get("expected_action", "continuer") for c in cases]
+
+    preds = [classify(c["transcript"]) for c in cases]
+    pred_type = [p[0] for p in preds]
+    pred_action = [p[1] for p in preds]
+
     return {
         "n": len(cases),
-        "accuracy": metrics.accuracy(gold, pred),
-        "per_class": metrics.precision_recall_f1(gold, pred, labels),
-        "confusion": metrics.confusion_matrix(gold, pred, labels),
-        "predictions": list(zip(gold, pred, strict=True)),
+        "accuracy": metrics.accuracy(gold_type, pred_type),
+        "action_accuracy": metrics.accuracy(gold_action, pred_action),
+        "per_class": metrics.precision_recall_f1(gold_type, pred_type, labels),
+        "confusion": metrics.confusion_matrix(gold_type, pred_type, labels),
+        "predictions": [
+            {"transcript": c["transcript"], "gold": g, "pred": p}
+            for c, g, p in zip(cases, gold_type, pred_type, strict=True)
+        ],
     }
 
 

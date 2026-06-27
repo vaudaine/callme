@@ -1,5 +1,7 @@
 [
-  {"query": "qu'est-ce que je dois ramener pour dimanche", "relevant_ids": ["m_vin"]},
-  {"query": "à quelle heure le rendez-vous", "relevant_ids": ["m_heure"]},
-  {"query": "je voulais parler à Marie", "relevant_ids": ["m_marie"]}
+  {"query": "qu'est-ce que je dois ramener pour dimanche", "relevant_ids": ["VIN"]},
+  {"query": "à quelle heure on se retrouve déjà", "relevant_ids": ["HEURE"]},
+  {"query": "je voulais joindre quelqu'un de la famille", "relevant_ids": ["MARIE"]},
+  {"query": "c'était pour quel jour le repas", "relevant_ids": ["JOUR"]},
+  {"query": "est-ce que je dois apporter un dessert", "relevant_ids": ["DESSERT"]}
 ]
