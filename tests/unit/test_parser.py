@@ -99,3 +99,20 @@ def test_parole_puis_metadonnees_sans_delimiteur() -> None:
     r = parse_llm_response(raw)
     assert r.spoken == "Bonjour Paul, je transmets."
     assert r.call_type is CallType.LEGITIME
+
+
+def test_message_extrait() -> None:
+    raw = (
+        "C'est noté, je transmettrai.\n###\n"
+        "TYPE: legitime\nINTERLOCUTEUR: Paul\nACTION: continuer\n"
+        "MESSAGE: Le rendez-vous de mardi est décalé à 16 heures."
+    )
+    r = parse_llm_response(raw)
+    assert r.message == "Le rendez-vous de mardi est décalé à 16 heures."
+    assert r.spoken == "C'est noté, je transmettrai."
+
+
+def test_message_absent_vaut_none() -> None:
+    raw = "Bonjour.\n###\nTYPE: legitime\nACTION: continuer"
+    r = parse_llm_response(raw)
+    assert r.message is None

@@ -11,7 +11,8 @@ DELIMITER = "###"
 # Repli : si le modèle oublie le délimiteur '###' mais crache quand même des
 # étiquettes de métadonnées, on coupe au début de la première étiquette.
 _META_LABEL_RE = re.compile(
-    r"^\s*(?:TYPE|INTERLOCUTEUR|OBJET|ACTION)\s*:", re.IGNORECASE | re.MULTILINE
+    r"^\s*(?:TYPE|INTERLOCUTEUR|OBJET|ACTION|MESSAGE)\s*:",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
@@ -63,6 +64,8 @@ class LLMResponse:
     interlocuteur: str
     objet: str
     action: Action
+    # Outil émis par le modèle : message à transmettre à l'utilisateur (ou None).
+    message: str | None = None
 
     @property
     def should_hangup(self) -> bool:
@@ -77,6 +80,7 @@ def parse_llm_response(raw: str) -> LLMResponse:
     interlocuteur = "inconnu"
     objet = "inconnu"
     action = Action.CONTINUER
+    message: str | None = None
 
     meta_part = None
     if DELIMITER in raw:
@@ -108,6 +112,9 @@ def parse_llm_response(raw: str) -> LLMResponse:
                 objet = value or "inconnu"
             elif key == "ACTION":
                 action = Action.coerce(value)
+            elif key == "MESSAGE":
+                # Outil émis par le modèle : le contenu à transmettre.
+                message = value or None
 
     return LLMResponse(
         spoken=spoken,
@@ -115,4 +122,5 @@ def parse_llm_response(raw: str) -> LLMResponse:
         interlocuteur=interlocuteur,
         objet=objet,
         action=action,
+        message=message,
     )

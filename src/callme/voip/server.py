@@ -65,6 +65,7 @@ app_clients: set = set()
 VOICE_THRESHOLD = 0.015
 SILENCE_CHUNKS = 40  # ~0.8s, laisse le temps de finir ses phrases
 INACTIVITY_TIMEOUT = 10.0  # raccroche après Ns sans aucune parole
+MAX_SPEECH_DURATION = 30.0  # raccroche après Ns de parole ininterrompue (monologue)
 
 
 async def broadcast_to_apps(message: dict) -> None:
@@ -178,6 +179,7 @@ async def twilio_stream(ws: WebSocket) -> None:
     caller_profile = ""  # fiche persistante de l'appelant (profil évolutif)
     audio_buffer: list[np.ndarray] = []
     in_speech = False
+    speech_start = 0.0  # horodatage du début de la prise de parole en cours
     silence_count = 0
     speaking = False
     should_hangup = False
@@ -306,12 +308,22 @@ async def twilio_stream(ws: WebSocket) -> None:
         async def on_audio_chunk(audio_chunk: np.ndarray) -> None:
             pass  # on gère nous-mêmes le TTS dans speak_streaming
 
-        await pipeline.process_turn_streaming(
-            audio,
-            on_transcript=on_transcript,
-            on_response_chunk=on_response_chunk,
-            on_audio_chunk=on_audio_chunk,
-        )
+        try:
+            await pipeline.process_turn_streaming(
+                audio,
+                on_transcript=on_transcript,
+                on_response_chunk=on_response_chunk,
+                on_audio_chunk=on_audio_chunk,
+            )
+        except Exception as e:
+            # Garde-fou : un échec du LLM (ex. contexte saturé) ne doit jamais
+            # faire planter l'appel. On clôt proprement plutôt que de crasher.
+            log.error(f"Génération impossible (contexte saturé ?) : {e}")
+            await speak_streaming(
+                "Je suis désolé, je dois vous laisser. Au revoir.", final=True
+            )
+            should_hangup = True
+            return
 
         raw = "".join(response_tokens)
         await speak_streaming(raw, final=True)  # vide la dernière phrase avant '#'
@@ -354,6 +366,20 @@ async def twilio_stream(ws: WebSocket) -> None:
             )
 
         # (Plus de synthèse de la réponse complète ici : déjà lue en streaming.)
+
+        # Outil émis par le modèle : prise de message à transmettre.
+        if r.message:
+            from callme.agent import dispatch as _dispatch
+
+            _dispatch(session, "prendre_message", {"texte": r.message})
+            log.info(f"📨 Message pris : {r.message}")
+            await broadcast_to_apps(
+                {
+                    "type": "message",
+                    "interlocuteur": r.interlocuteur,
+                    "texte": r.message,
+                }
+            )
 
         # La décision transite par l'agent : la CallSession est l'autorité unique.
         # classifier (type) + raccrocher (signal de fin) -> session.should_hangup
@@ -423,10 +449,17 @@ async def twilio_stream(ws: WebSocket) -> None:
                 energy = rms(samples)
 
                 if energy > VOICE_THRESHOLD:
+                    if not in_speech:
+                        speech_start = time.time()  # début d'une prise de parole
                     last_voice_time = time.time()
                     in_speech = True
                     silence_count = 0
                     audio_buffer.append(samples)
+                    # Garde-fou : monologue ininterrompu trop long -> raccrochage
+                    if time.time() - speech_start > MAX_SPEECH_DURATION:
+                        log.info("🗣️ Monologue prolongé → raccrochage")
+                        await hangup()
+                        break
                 elif in_speech:
                     silence_count += 1
                     audio_buffer.append(samples)

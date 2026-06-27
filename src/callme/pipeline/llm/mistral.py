@@ -20,7 +20,8 @@ class MistralLLM(BaseLLM):
         n_gpu_layers: int = -1,
         n_ctx: int = 2048,
         max_tokens: int = 150,
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        max_history_turns: int = 6
     ):
         self.model_path = model_path
         self.system_prompt = system_prompt
@@ -28,6 +29,9 @@ class MistralLLM(BaseLLM):
         self.n_ctx = n_ctx
         self.max_tokens = max_tokens
         self.temperature = temperature
+        # Nombre de tours récents conservés dans le prompt (anti-débordement de
+        # contexte). La mémoire longue est assurée par le RAG, pas par l'historique.
+        self.max_history_turns = max_history_turns
         self.model = None
 
         # Historique pour garder le contexte de la conversation
@@ -69,15 +73,18 @@ class MistralLLM(BaseLLM):
             system_block += f"\n\n{self.call_context}"
         prompt = f"<s>[INST] <<SYS>>\n{system_block}\n<</SYS>>\n\n"
 
-        # Ajoute l'historique de conversation
-        for i, (user, assistant) in enumerate(self.history):
+        # On ne garde que les derniers tours pour ne pas déborder de n_ctx.
+        recent = self.history[-self.max_history_turns :] if self.max_history_turns else self.history
+
+        # Ajoute l'historique de conversation (tronqué)
+        for i, (user, assistant) in enumerate(recent):
             if i == 0:
                 prompt += f"{user} [/INST] {assistant} </s>"
             else:
                 prompt += f"<s>[INST] {user} [/INST] {assistant} </s>"
 
         # Message actuel
-        if self.history:
+        if recent:
             prompt += f"<s>[INST] {user_text} [/INST]"
         else:
             prompt += f"{user_text} [/INST]"

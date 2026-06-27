@@ -39,3 +39,8 @@ def test_enforce_max_sentences() -> None:
 def test_mask_phone() -> None:
     assert mask_phone("tel:+33612345678") == "tel:+33•••••••78"
     assert mask_phone("name:paul") == "name:paul"
+
+
+def test_strip_metadata_coupe_message() -> None:
+    txt = "C'est noté.\nMESSAGE: rappeler demain"
+    assert strip_metadata(txt).strip() == "C'est noté."

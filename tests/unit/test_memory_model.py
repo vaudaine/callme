@@ -51,9 +51,11 @@ def test_metadata_complete() -> None:
         text="...",
         call_type="legitime",
         interlocuteur="Paul",
+        objet="repas de dimanche",
     )
     meta = rec.metadata()
     assert meta["caller_id"] == "tel:+33612345678"
     assert meta["call_type"] == "legitime"
     assert meta["interlocuteur"] == "Paul"
+    assert meta["objet"] == "repas de dimanche"
     assert "timestamp" in meta

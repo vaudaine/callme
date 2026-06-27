@@ -12,7 +12,7 @@ import re
 
 # Étiquettes de métadonnées qui ne doivent JAMAIS être prononcées
 # (le modèle oublie parfois le délimiteur '###' et les crache en clair).
-_META_LABEL_RE = re.compile(r"#|(?:TYPE|INTERLOCUTEUR|OBJET|ACTION)\s*:")
+_META_LABEL_RE = re.compile(r"#|(?:TYPE|INTERLOCUTEUR|OBJET|ACTION|MESSAGE)\s*:")
 
 # Numéros : on masque les chiffres pour les logs (RGPD).
 _DIGITS_RE = re.compile(r"\d{3,}")

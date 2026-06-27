@@ -164,7 +164,8 @@ def create_pipeline_from_config(config_path: str = "config.yaml") -> AssistantPi
             n_gpu_layers=llm_config["n_gpu_layers"],
             n_ctx=llm_config["n_ctx"],
             max_tokens=llm_config["max_tokens"],
-            temperature=llm_config["temperature"]
+            temperature=llm_config["temperature"],
+            max_history_turns=llm_config.get("max_history_turns", 6)
         )
     # elif llm_config["provider"] == "phi3":
     #     from llm.phi3 import Phi3LLM

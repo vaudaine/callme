@@ -12,9 +12,10 @@ llm:
   provider: mistral
   model_path: models/mistral-7b-instruct-v0.3.Q4_K_M.gguf
   n_gpu_layers: -1        # -1 = tout sur le GPU
-  n_ctx: 2048
+  n_ctx: 3072
   max_tokens: 256
-  temperature: 0.7
+  temperature: 0.5
+  max_history_turns: 6     # nb de tours récents gardés dans le prompt (anti-débordement)
   system_prompt: |
     Tu es un assistant téléphonique français qui répond aux appels à la place de ton utilisateur.
     Ton rôle : identifier qui appelle et pourquoi, filtrer les indésirables, et transmettre les appels légitimes.
@@ -58,6 +59,7 @@ llm:
     INTERLOCUTEUR: nom ou description, ou "inconnu"
     OBJET: raison de l'appel en quelques mots, ou "inconnu"
     ACTION: continuer|raccrocher
+    MESSAGE: (UNIQUEMENT si l'appelant laisse un message à transmettre) le message reformulé en une phrase claire ; sinon n'écris pas cette ligne.
 
     EXEMPLES :
 
@@ -114,6 +116,16 @@ llm:
     INTERLOCUTEUR: Paul
     OBJET: souhaite parler à Marie
     ACTION: continuer
+
+    Appelant : "Pouvez-vous dire à Marie que le rendez-vous de mardi est décalé à 16 heures ?"
+    Ta réponse :
+    C'est noté, je transmettrai votre message à Marie.
+    ###
+    TYPE: legitime
+    INTERLOCUTEUR: Paul
+    OBJET: message pour Marie
+    ACTION: continuer
+    MESSAGE: Le rendez-vous de mardi est décalé à 16 heures.
 
 tts:
   provider: kokoro

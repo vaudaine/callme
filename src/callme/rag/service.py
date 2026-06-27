@@ -45,13 +45,14 @@ class CallerMemory:
     def from_env(cls) -> CallerMemory:
         """Construit depuis l'environnement (``DATABASE_URL``, ``EMBEDDING_MODEL``).
 
-        Re-ranking **activé par défaut** ; désactivable avec ``RERANK=0``. On peut
-        forcer un modèle précis avec ``RERANK_MODEL``.
+        Re-ranking **désactivé par défaut** (mesuré inutile à petite échelle et
+        coûteux en VRAM) ; activable avec ``RERANK=1``. On peut forcer un modèle
+        précis avec ``RERANK_MODEL`` (ce qui l'active aussi).
         """
         database_url = os.environ["DATABASE_URL"]
         embed_name = os.environ.get("EMBEDDING_MODEL", DEFAULT_EMBED_MODEL)
         rerank_model = os.environ.get("RERANK_MODEL")
-        if not rerank_model and os.environ.get("RERANK") != "0":
+        if not rerank_model and os.environ.get("RERANK") == "1":
             rerank_model = DEFAULT_RERANK_MODEL
         return cls.create(database_url, embed_name, rerank_model=rerank_model)
 
