@@ -32,6 +32,7 @@ from callme.pipeline import create_pipeline_from_config
 from callme.rag import caller_id, chunk_conversation
 from callme.rag.profile import build_summary_prompt
 from callme.rag.profile_store import CallerProfileStore
+from callme.rag.reputation_store import PhoneReputationStore
 from callme.rag.service import CallerMemory
 from callme.voip.audio import float16k_to_mulaw8k, mulaw8k_to_float16k, rms
 
@@ -56,6 +57,7 @@ pipeline = None
 greeting_audio = None  # audio du message d'accueil, pré-synthétisé au démarrage
 memory = None  # mémoire des appelants (RAG) ; None si désactivée/indisponible
 profiles = None  # fiches appelants (profil évolutif) ; None si indisponible
+reputation = None  # réputation des numéros (compteurs par classe) ; None si indispo
 
 # Requête générique pour récupérer le contexte d'un appelant au tout début
 # de l'appel (avant qu'il ait parlé) : on cherche son identité / motif habituel.
@@ -128,7 +130,7 @@ async def lifespan(app: FastAPI):
 
     # Mémoire des appelants (RAG) : activée si DATABASE_URL est présente.
     # Repli gracieux : si le chargement échoue, le serveur continue SANS mémoire.
-    global memory, profiles
+    global memory, profiles, reputation
     if os.environ.get("DATABASE_URL"):
         try:
             memory = CallerMemory.from_env()
@@ -142,6 +144,13 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             profiles = None
             log.warning(f"Fiches appelants indisponibles, on continue sans : {e}")
+        try:
+            reputation = PhoneReputationStore(os.environ["DATABASE_URL"])
+            reputation.ensure_table()
+            log.info("📊 Réputation des numéros activée")
+        except Exception as e:
+            reputation = None
+            log.warning(f"Réputation indisponible, on continue sans : {e}")
     else:
         log.info("Mémoire des appelants désactivée (pas de DATABASE_URL)")
     yield
@@ -191,6 +200,7 @@ async def twilio_stream(ws: WebSocket) -> None:
     silence_count = 0
     speaking = False
     should_hangup = False
+    reputation_recorded = False  # réputation comptée une seule fois par appel
 
     # Accumulation de toute la conversation pour l'historique
     conversation: list[dict] = []
@@ -249,7 +259,7 @@ async def twilio_stream(ws: WebSocket) -> None:
         await ws.close()
 
     async def handle_turn(audio: np.ndarray) -> None:
-        nonlocal should_hangup
+        nonlocal should_hangup, reputation_recorded
         response_tokens: list[str] = []
 
         # spoken_cursor = nb de caractères parlés déjà dits ; hash_seen = '#' atteint
@@ -412,6 +422,22 @@ async def twilio_stream(ws: WebSocket) -> None:
                     await send_audio_to_caller(bye)
                 except Exception as e:
                     log.warning(f"Au revoir TTS échoué : {e}")
+
+        # Réputation du numéro : on compte la classe décidée (hors "inconnu"),
+        # une seule fois par appel (au moment où l'agent tranche).
+        if (
+            reputation
+            and caller_phone
+            and session.is_decided()
+            and not reputation_recorded
+            and r.call_type.value != "inconnu"
+        ):
+            try:
+                reputation.bump(caller_phone, r.call_type.value)
+                reputation_recorded = True
+                log.info(f"📊 Réputation : +1 {r.call_type.value} pour ce numéro")
+            except Exception as e:
+                log.warning(f"Réputation non enregistrée : {e}")
 
     try:
         while True:
