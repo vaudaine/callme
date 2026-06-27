@@ -41,6 +41,10 @@ logging.basicConfig(
 )
 log = logging.getLogger("voip")
 
+# phonemizer (TTS) émet des avertissements bénins très verbeux (décompte de mots,
+# bascule de langue sur les noms propres). On les masque pour garder un log lisible.
+logging.getLogger("phonemizer").setLevel(logging.ERROR)
+
 CONFIG_PATH = os.environ.get("CALLME_CONFIG", "config.yaml")
 
 GREETING_TEXT = (
@@ -66,6 +70,10 @@ VOICE_THRESHOLD = 0.015
 SILENCE_CHUNKS = 40  # ~0.8s, laisse le temps de finir ses phrases
 INACTIVITY_TIMEOUT = 10.0  # raccroche après Ns sans aucune parole
 MAX_SPEECH_DURATION = 30.0  # raccroche après Ns de parole ininterrompue (monologue)
+GOODBYE_DELAY = (
+    2.5  # laisse le temps à la phrase d'au revoir d'être jouée (raccrochage gracieux)
+)
+GOODBYE_TEXT = "Je vous remercie de votre appel. Au revoir."
 
 
 async def broadcast_to_apps(message: dict) -> None:
@@ -229,8 +237,15 @@ async def twilio_stream(ws: WebSocket) -> None:
             time.time()
         )  # le compte d'inactivité repart après qu'on a parlé
 
-    async def hangup() -> None:
-        await ws.send_text(json.dumps({"event": "clear", "streamSid": stream_sid}))
+    async def hangup(graceful: bool = False) -> None:
+        if graceful:
+            # Laisse la dernière phrase (au revoir) finir de jouer avant de
+            # fermer. On n'envoie PAS 'clear' (qui couperait l'audio en file).
+            await asyncio.sleep(GOODBYE_DELAY)
+        else:
+            # Coupure nette : on jette l'audio en file et on ferme tout de suite
+            # (cas fraude, monologue, inactivité).
+            await ws.send_text(json.dumps({"event": "clear", "streamSid": stream_sid}))
         await ws.close()
 
     async def handle_turn(audio: np.ndarray) -> None:
@@ -389,6 +404,14 @@ async def twilio_stream(ws: WebSocket) -> None:
         ):
             log.info("📴 Raccrochage automatique (décision agent)")
             should_hangup = True
+            # Hors fraude : si l'assistant n'a rien dit ce tour, on glisse un
+            # au revoir pour ne pas couper sèchement.
+            if session.call_type != "frauduleux" and not r.spoken.strip():
+                try:
+                    bye = await pipeline.tts.synthesize(GOODBYE_TEXT)
+                    await send_audio_to_caller(bye)
+                except Exception as e:
+                    log.warning(f"Au revoir TTS échoué : {e}")
 
     try:
         while True:
@@ -470,7 +493,8 @@ async def twilio_stream(ws: WebSocket) -> None:
                         silence_count = 0
                         await handle_turn(full)
                         if should_hangup:
-                            await hangup()
+                            # Gracieux (laisse l'au revoir finir) sauf pour la fraude.
+                            await hangup(graceful=session.call_type != "frauduleux")
                             break
                 elif time.time() - last_voice_time > INACTIVITY_TIMEOUT:
                     log.info("⏱️ Inactivité prolongée → raccrochage")
