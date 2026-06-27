@@ -45,6 +45,10 @@ rag = [
     "sentence-transformers>=3.0",
     "psycopg[binary]>=3.1",
 ]
+# Couche agentique : serveur MCP exposant les outils Callme
+agent = [
+    "mcp>=1.2",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/callme"]
@@ -81,7 +85,7 @@ markers = [
 [tool.coverage.run]
 source = ["callme"]
 branch = true
-omit = ["src/callme/pipeline/*", "src/callme/rag/service.py", "src/callme/rag/profile_store.py", "src/callme/eval/run_eval.py", "src/callme/eval/run_retrieval_eval.py"]
+omit = ["src/callme/pipeline/*", "src/callme/rag/service.py", "src/callme/rag/profile_store.py", "src/callme/eval/run_eval.py", "src/callme/eval/run_retrieval_eval.py", "src/callme/agent/mcp_server.py"]
 
 [tool.coverage.report]
 show_missing = true

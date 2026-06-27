@@ -24,6 +24,7 @@ import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 
+from callme.agent import CallSession, drive_decision
 from callme.classification import parse_llm_response
 from callme.guardrails import mask_phone as _mask
 from callme.guardrails import strip_metadata
@@ -191,6 +192,19 @@ async def twilio_stream(ws: WebSocket) -> None:
     call_end_sent = False
     last_voice_time = time.time()
 
+    # Session d'agent : autorité unique de décision pour cet appel.
+    # La recherche de souvenirs est injectée (RAG), filtrée par l'appelant courant.
+    def _session_memory_search(query: str) -> list[str]:
+        if memory and caller_phone:
+            try:
+                cid = caller_id(caller_phone, None)
+                return memory.retrieve(cid, query, top_k=3)
+            except Exception:
+                return []
+        return []
+
+    session = CallSession(memory_search=_session_memory_search)
+
     async def send_audio_to_caller(audio: np.ndarray) -> None:
         nonlocal speaking, last_voice_time
         speaking = True
@@ -341,8 +355,13 @@ async def twilio_stream(ws: WebSocket) -> None:
 
         # (Plus de synthèse de la réponse complète ici : déjà lue en streaming.)
 
-        if r.should_hangup:
-            log.info("📴 Raccrochage automatique (décision IA)")
+        # La décision transite par l'agent : la CallSession est l'autorité unique.
+        # classifier (type) + raccrocher (signal de fin) -> session.should_hangup
+        session.caller_id = caller_id(caller_phone, None) if caller_phone else None
+        if drive_decision(
+            session, r.call_type.value, end_call=r.should_hangup, objet=r.objet
+        ):
+            log.info("📴 Raccrochage automatique (décision agent)")
             should_hangup = True
 
     try:
