@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
 DELIMITER = "###"
+
+# Repli : si le modèle oublie le délimiteur '###' mais crache quand même des
+# étiquettes de métadonnées, on coupe au début de la première étiquette.
+_META_LABEL_RE = re.compile(
+    r"^\s*(?:TYPE|INTERLOCUTEUR|OBJET|ACTION)\s*:", re.IGNORECASE | re.MULTILINE
+)
 
 
 class CallType(StrEnum):
@@ -33,10 +40,17 @@ class Action(StrEnum):
 
     @classmethod
     def coerce(cls, value: str) -> Action:
-        """Convertit une chaîne en Action, avec repli sur CONTINUER."""
+        """Convertit une chaîne en Action, avec repli sur CONTINUER.
+
+        Tolérant : le petit modèle écrit parfois « raccroché », « transmis et
+        raccroché »… On détecte la racine « raccroch » plutôt qu'un mot exact.
+        """
+        v = value.strip().lower()
         try:
-            return cls(value.strip().lower())
+            return cls(v)
         except ValueError:
+            if "raccroch" in v:
+                return cls.RACCROCHER
             return cls.CONTINUER
 
 
@@ -64,9 +78,21 @@ def parse_llm_response(raw: str) -> LLMResponse:
     objet = "inconnu"
     action = Action.CONTINUER
 
+    meta_part = None
     if DELIMITER in raw:
         spoken_part, meta_part = raw.split(DELIMITER, 1)
         spoken = spoken_part.strip()
+    else:
+        # Pas de délimiteur : si des étiquettes de métadonnées apparaissent
+        # quand même, on coupe là (le modèle a oublié le '###').
+        match = _META_LABEL_RE.search(raw)
+        if match:
+            spoken = raw[: match.start()].strip()
+            meta_part = raw[match.start() :]
+        else:
+            spoken = raw.strip()
+
+    if meta_part is not None:
         for line in meta_part.splitlines():
             line = line.strip()
             if not line or ":" not in line:
@@ -82,8 +108,6 @@ def parse_llm_response(raw: str) -> LLMResponse:
                 objet = value or "inconnu"
             elif key == "ACTION":
                 action = Action.coerce(value)
-    else:
-        spoken = raw.strip()
 
     return LLMResponse(
         spoken=spoken,

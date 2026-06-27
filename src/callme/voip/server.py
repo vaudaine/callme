@@ -27,6 +27,8 @@ from fastapi.responses import Response
 from callme.classification import parse_llm_response
 from callme.pipeline import create_pipeline_from_config
 from callme.rag import caller_id, chunk_conversation
+from callme.rag.profile import build_summary_prompt
+from callme.rag.profile_store import CallerProfileStore
 from callme.rag.service import CallerMemory
 from callme.voip.audio import float16k_to_mulaw8k, mulaw8k_to_float16k, rms
 
@@ -46,6 +48,13 @@ GREETING_TEXT = (
 pipeline = None
 greeting_audio = None  # audio du message d'accueil, pré-synthétisé au démarrage
 memory = None  # mémoire des appelants (RAG) ; None si désactivée/indisponible
+profiles = None  # fiches appelants (profil évolutif) ; None si indisponible
+
+# Coupure du texte parlé : on s'arrête au délimiteur '#' OU, par sécurité, dès
+# qu'une étiquette de métadonnées apparaît (le petit modèle oublie parfois le
+# '#' et crache TYPE:/INTERLOCUTEUR:/... qu'il ne faut surtout pas prononcer).
+_META_CUT_RE = re.compile(r"#|(?:TYPE|INTERLOCUTEUR|OBJET|ACTION)\s*:")
+
 
 # Requête générique pour récupérer le contexte d'un appelant au tout début
 # de l'appel (avant qu'il ait parlé) : on cherche son identité / motif habituel.
@@ -92,6 +101,16 @@ def _mask(value: str) -> str:
     return re.sub(r"\d{3,}", repl, value)
 
 
+def _compose_context(profile: str, rag_context: str) -> str:
+    """Assemble le contexte injecté : fiche appelant (profil) + souvenirs RAG."""
+    parts = []
+    if profile:
+        parts.append(f"FICHE APPELANT (résumé fiable) : {profile}")
+    if rag_context:
+        parts.append(rag_context)
+    return "\n\n".join(parts)
+
+
 def _load_dotenv(path: str = ".env") -> None:
     """Charge un fichier .env dans l'environnement (sans écraser l'existant).
 
@@ -119,7 +138,7 @@ async def lifespan(app: FastAPI):
 
     # Mémoire des appelants (RAG) : activée si DATABASE_URL est présente.
     # Repli gracieux : si le chargement échoue, le serveur continue SANS mémoire.
-    global memory
+    global memory, profiles
     if os.environ.get("DATABASE_URL"):
         try:
             memory = CallerMemory.from_env()
@@ -127,6 +146,12 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             memory = None
             log.warning(f"Mémoire indisponible, on continue sans : {e}")
+        try:
+            profiles = CallerProfileStore.from_env()
+            log.info("🗂️  Fiches appelants activées")
+        except Exception as e:
+            profiles = None
+            log.warning(f"Fiches appelants indisponibles, on continue sans : {e}")
     else:
         log.info("Mémoire des appelants désactivée (pas de DATABASE_URL)")
     yield
@@ -169,6 +194,7 @@ async def twilio_stream(ws: WebSocket) -> None:
 
     stream_sid = None
     caller_phone = ""  # numéro de l'appelant (depuis le Parameter Twilio)
+    caller_profile = ""  # fiche persistante de l'appelant (profil évolutif)
     audio_buffer: list[np.ndarray] = []
     in_speech = False
     silence_count = 0
@@ -226,9 +252,9 @@ async def twilio_stream(ws: WebSocket) -> None:
             if hash_seen:
                 return
 
-            cut = full_text.find("#")
-            if cut != -1:
-                speakable = full_text[:cut]
+            cut_match = _META_CUT_RE.search(full_text)
+            if cut_match is not None:
+                speakable = full_text[: cut_match.start()]
                 hash_seen = True
             else:
                 speakable = full_text
@@ -265,17 +291,19 @@ async def twilio_stream(ws: WebSocket) -> None:
                 {"type": "transcript", "speaker": "caller", "text": text}
             )
 
-            # VRAI RAG : on récupère les souvenirs pertinents pour CE que vient de
-            # dire l'appelant (requête = sa phrase), puis on les injecte AVANT que
-            # le LLM ne réponde. C'est ça qui permet de retrouver "le vin", etc.
+            # VRAI RAG : on récupère les souvenirs pertinents pour CE que vient
+            # de dire l'appelant (requête = sa phrase), et on les combine avec la
+            # fiche appelant, puis on injecte AVANT que le LLM ne réponde.
             if memory and caller_phone and text.strip():
                 try:
                     cid = caller_id(caller_phone, None)
                     if cid:
                         recalled = memory.recall(cid, text)
-                        if recalled:
-                            pipeline.llm.call_context = recalled["context"]
-                            preview = _mask(recalled["context"].replace("\n", " "))
+                        rag_ctx = recalled["context"] if recalled else ""
+                        combined = _compose_context(caller_profile, rag_ctx)
+                        if combined:
+                            pipeline.llm.call_context = combined
+                            preview = _mask(combined.replace("\n", " "))
                             log.info(f"   ↳ souvenirs (tour) : {preview[:200]}…")
                 except Exception as e:
                     log.warning(f"Récupération mémoire (tour) échouée : {e}")
@@ -353,26 +381,39 @@ async def twilio_stream(ws: WebSocket) -> None:
                     f"Stream démarré : {stream_sid} | appelant : {_mask(caller_phone) if caller_phone else '?'}"
                 )
 
-                # Mémoire : si on connaît le numéro, on injecte ses souvenirs
-                # dans le prompt. C'est le LLM qui salue naturellement (pas
-                # d'accueil codé en dur, qui sonnait robotique). La récupération
-                # fine, pilotée par la question, se fait ensuite à chaque tour.
-                if memory and caller_phone:
+                # Mémoire : on charge la FICHE de l'appelant (profil, fiable) et
+                # ses souvenirs RAG, et on injecte les deux. C'est le LLM qui
+                # salue naturellement. La récupération RAG fine, pilotée par la
+                # question, se fait ensuite à chaque tour.
+                if caller_phone:
                     cid = caller_id(caller_phone, None)
                     if cid:
-                        try:
-                            recalled = memory.recall(cid, MEMORY_START_QUERY)
-                            if recalled:
-                                pipeline.llm.reset_conversation(
-                                    extra_context=recalled["context"]
-                                )
-                                log.info(
-                                    f"🧠 Appelant reconnu — souvenirs injectés ({_mask(cid)})"
-                                )
-                                preview = _mask(recalled["context"].replace("\n", " "))
-                                log.info(f"   ↳ contexte : {preview[:300]}…")
-                        except Exception as e:
-                            log.warning(f"Récupération mémoire échouée : {e}")
+                        # 1) Fiche appelant (profil persistant)
+                        if profiles:
+                            try:
+                                caller_profile = profiles.get(cid) or ""
+                                if caller_profile:
+                                    log.info(f"🗂️  Fiche trouvée pour {_mask(cid)}")
+                            except Exception as e:
+                                log.warning(f"Lecture fiche échouée : {e}")
+                        # 2) Souvenirs RAG (requête générique au tout début)
+                        rag_ctx = ""
+                        if memory:
+                            try:
+                                recalled = memory.recall(cid, MEMORY_START_QUERY)
+                                if recalled:
+                                    rag_ctx = recalled["context"]
+                                    log.info(
+                                        f"🧠 Appelant reconnu — souvenirs injectés ({_mask(cid)})"
+                                    )
+                            except Exception as e:
+                                log.warning(f"Récupération mémoire échouée : {e}")
+                        # 3) Injection combinée
+                        combined = _compose_context(caller_profile, rag_ctx)
+                        if combined:
+                            pipeline.llm.reset_conversation(extra_context=combined)
+                            preview = _mask(combined.replace("\n", " "))
+                            log.info(f"   ↳ contexte : {preview[:300]}…")
 
                 audio = greeting_audio
                 if audio is None:
@@ -450,6 +491,23 @@ async def twilio_stream(ws: WebSocket) -> None:
                     log.warning(f"Indexation mémoire échouée : {e}")
             else:
                 log.info("Appelant non identifiable — pas de mémorisation")
+
+        # Mise à jour de la FICHE appelant (profil évolutif) : on demande au LLM
+        # un résumé court à partir de la fiche précédente + ce nouvel appel.
+        if profiles and conversation:
+            cid = caller_id(caller_phone, last_call_info["interlocuteur"])
+            if cid:
+                try:
+                    previous = profiles.get(cid)
+                    summary_prompt = build_summary_prompt(
+                        previous, conversation, last_call_info["interlocuteur"]
+                    )
+                    summary = pipeline.llm.complete(summary_prompt)
+                    if summary:
+                        profiles.upsert(cid, summary)
+                        log.info(f"🗂️  Fiche mise à jour pour {_mask(cid)}")
+                except Exception as e:
+                    log.warning(f"Mise à jour fiche échouée : {e}")
 
         log.info("Session VoIP terminée")
         log.info("=" * 50)

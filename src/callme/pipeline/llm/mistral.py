@@ -84,11 +84,28 @@ class MistralLLM(BaseLLM):
 
         return prompt
 
+    def complete(self, prompt: str) -> str:
+        """Génération one-shot indépendante de la conversation (résumés, etc.).
+
+        N'utilise NI le system prompt de l'assistant, NI l'historique, NI le
+        contexte mémoire : c'est une complétion isolée, pour des tâches annexes
+        comme la mise à jour de la fiche appelant.
+        """
+        if self.model is None:
+            raise RuntimeError("Modèle non chargé. Appelle load() d'abord.")
+        full = f"<s>[INST] {prompt} [/INST]"
+        output = self.model(
+            full,
+            max_tokens=self.max_tokens,
+            temperature=0.3,
+            stop=["</s>", "[INST]"],
+        )
+        return output["choices"][0]["text"].strip()
+
     async def generate(self, user_text: str) -> str:
         """Génère une réponse complète."""
         if self.model is None:
             raise RuntimeError("Modèle non chargé. Appelle load() d'abord.")
-
         prompt = self._build_prompt(user_text)
 
         output = self.model(

@@ -22,23 +22,38 @@ log = logging.getLogger("rag")
 DEFAULT_EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DEFAULT_EMBED_DIM = 384
 DEFAULT_TABLE = "caller_memory"
+# Cross-encoder multilingue pour le re-ranking (optionnel).
+DEFAULT_RERANK_MODEL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+# Nb de candidats récupérés AVANT re-ranking (rappel large puis tri fin).
+DEFAULT_RETRIEVE_N = 20
 
 
 class CallerMemory:
     """Indexe les conversations et récupère le contexte d'un appelant connu."""
 
-    def __init__(self, index, embed_model) -> None:
+    def __init__(
+        self, index, embed_model, reranker=None, retrieve_n=DEFAULT_RETRIEVE_N
+    ) -> None:
         self._index = index
         self._embed_model = embed_model
+        self._reranker = reranker
+        self._retrieve_n = retrieve_n
 
     # -- Construction -------------------------------------------------------
 
     @classmethod
     def from_env(cls) -> CallerMemory:
-        """Construit depuis l'environnement (``DATABASE_URL``, ``EMBEDDING_MODEL``)."""
+        """Construit depuis l'environnement (``DATABASE_URL``, ``EMBEDDING_MODEL``).
+
+        Re-ranking **activé par défaut** ; désactivable avec ``RERANK=0``. On peut
+        forcer un modèle précis avec ``RERANK_MODEL``.
+        """
         database_url = os.environ["DATABASE_URL"]
         embed_name = os.environ.get("EMBEDDING_MODEL", DEFAULT_EMBED_MODEL)
-        return cls.create(database_url, embed_name)
+        rerank_model = os.environ.get("RERANK_MODEL")
+        if not rerank_model and os.environ.get("RERANK") != "0":
+            rerank_model = DEFAULT_RERANK_MODEL
+        return cls.create(database_url, embed_name, rerank_model=rerank_model)
 
     @classmethod
     def create(
@@ -47,8 +62,10 @@ class CallerMemory:
         embed_model_name: str = DEFAULT_EMBED_MODEL,
         embed_dim: int = DEFAULT_EMBED_DIM,
         table: str = DEFAULT_TABLE,
+        rerank_model: str | None = None,
+        retrieve_n: int = DEFAULT_RETRIEVE_N,
     ) -> CallerMemory:
-        """Initialise les embeddings, le magasin pgvector et l'index."""
+        """Initialise embeddings, magasin pgvector, index et (option) reranker."""
         from llama_index.core import StorageContext, VectorStoreIndex
         from llama_index.embeddings.huggingface import HuggingFaceEmbedding
         from llama_index.vector_stores.postgres import PGVectorStore
@@ -72,10 +89,18 @@ class CallerMemory:
             embed_model=embed_model,
             storage_context=storage_context,
         )
+
+        reranker = None
+        if rerank_model:
+            from sentence_transformers import CrossEncoder
+
+            reranker = CrossEncoder(rerank_model)
+            log.info("Re-ranking activé (modèle=%s)", rerank_model)
+
         log.info(
             "Mémoire appelants prête (table=%s, modèle=%s)", table, embed_model_name
         )
-        return cls(index, embed_model)
+        return cls(index, embed_model, reranker=reranker, retrieve_n=retrieve_n)
 
     # -- Indexation ---------------------------------------------------------
 
@@ -98,7 +123,11 @@ class CallerMemory:
     # -- Récupération -------------------------------------------------------
 
     def _retrieve_nodes(self, caller_id: str, query: str, top_k: int = 3):
-        """Récupère les nœuds (texte + métadonnées) du même appelant."""
+        """Récupère les nœuds (texte + métadonnées) du même appelant.
+
+        Si un reranker est actif : on récupère large (``retrieve_n``) puis on
+        re-classe finement et on garde ``top_k``. Sinon, récupération directe.
+        """
         from llama_index.core.vector_stores import (
             FilterOperator,
             MetadataFilter,
@@ -112,8 +141,18 @@ class CallerMemory:
                 )
             ]
         )
-        retriever = self._index.as_retriever(similarity_top_k=top_k, filters=filters)
-        return retriever.retrieve(query)
+        n = self._retrieve_n if self._reranker else top_k
+        retriever = self._index.as_retriever(similarity_top_k=n, filters=filters)
+        nodes = retriever.retrieve(query)
+
+        if self._reranker and nodes:
+            from callme.rag.rerank import rerank
+
+            passages = [node.get_content() for node in nodes]
+            keep = rerank(self._reranker.predict, query, passages, top_k)
+            nodes = [nodes[i] for i in keep]
+
+        return nodes
 
     def retrieve(self, caller_id: str, query: str, top_k: int = 3) -> list[str]:
         """Récupère les souvenirs les plus pertinents pour CET appelant.
@@ -123,7 +162,7 @@ class CallerMemory:
         """
         return [n.get_content() for n in self._retrieve_nodes(caller_id, query, top_k)]
 
-    def recall(self, caller_id: str, query: str, top_k: int = 3) -> dict | None:
+    def recall(self, caller_id: str, query: str, top_k: int = 2) -> dict | None:
         """Récupère contexte + profil de l'appelant, ou ``None`` si rien.
 
         Le **profil** (nom, type d'appel, objet) est lu dans les *métadonnées*
@@ -134,13 +173,7 @@ class CallerMemory:
             return None
 
         passages = [n.get_content() for n in nodes]
-        context = (
-            "MÉMOIRE DE CET APPELANT — tu as DÉJÀ parlé à cette personne lors "
-            "d'appels précédents. Voici des extraits de vos échanges :\n"
-            + "\n---\n".join(passages)
-            + "\nSers-toi de ces souvenirs : montre que tu te souviens d'elle et "
-            "NE redemande PAS son identité ni l'objet si tu les connais déjà.\n"
-        )
+        context = "Souvenirs pertinents de cet appelant :\n" + "\n---\n".join(passages)
 
         # Profil : premier souvenir dont le nom est réellement connu
         nom, call_type, objet = None, "inconnu", "inconnu"
@@ -155,7 +188,7 @@ class CallerMemory:
 
         return {"context": context, "nom": nom, "call_type": call_type, "objet": objet}
 
-    def context_for_prompt(self, caller_id: str, query: str, top_k: int = 3) -> str:
+    def context_for_prompt(self, caller_id: str, query: str, top_k: int = 2) -> str:
         """Bloc de contexte prêt à injecter dans le prompt, ou chaîne vide."""
         recalled = self.recall(caller_id, query, top_k=top_k)
         return recalled["context"] if recalled else ""

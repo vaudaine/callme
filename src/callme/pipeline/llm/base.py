@@ -45,3 +45,10 @@ class BaseLLM(ABC):
     def unload(self) -> None:
         """Libère le modèle de la mémoire."""
         pass
+
+    def complete(self, prompt: str) -> str:
+        """Génération one-shot, SANS toucher l'historique (résumés, etc.).
+
+        Implémentation optionnelle ; par défaut, non supportée.
+        """
+        raise NotImplementedError
