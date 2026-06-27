@@ -81,7 +81,7 @@ markers = [
 [tool.coverage.run]
 source = ["callme"]
 branch = true
-omit = ["src/callme/pipeline/*", "src/callme/rag/service.py", "src/callme/rag/profile_store.py"]
+omit = ["src/callme/pipeline/*", "src/callme/rag/service.py", "src/callme/rag/profile_store.py", "src/callme/eval/run_eval.py"]
 
 [tool.coverage.report]
 show_missing = true

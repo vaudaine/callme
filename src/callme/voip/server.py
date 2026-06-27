@@ -25,6 +25,8 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 
 from callme.classification import parse_llm_response
+from callme.guardrails import mask_phone as _mask
+from callme.guardrails import strip_metadata
 from callme.pipeline import create_pipeline_from_config
 from callme.rag import caller_id, chunk_conversation
 from callme.rag.profile import build_summary_prompt
@@ -49,12 +51,6 @@ pipeline = None
 greeting_audio = None  # audio du message d'accueil, pré-synthétisé au démarrage
 memory = None  # mémoire des appelants (RAG) ; None si désactivée/indisponible
 profiles = None  # fiches appelants (profil évolutif) ; None si indisponible
-
-# Coupure du texte parlé : on s'arrête au délimiteur '#' OU, par sécurité, dès
-# qu'une étiquette de métadonnées apparaît (le petit modèle oublie parfois le
-# '#' et crache TYPE:/INTERLOCUTEUR:/... qu'il ne faut surtout pas prononcer).
-_META_CUT_RE = re.compile(r"#|(?:TYPE|INTERLOCUTEUR|OBJET|ACTION)\s*:")
-
 
 # Requête générique pour récupérer le contexte d'un appelant au tout début
 # de l'appel (avant qu'il ait parlé) : on cherche son identité / motif habituel.
@@ -83,22 +79,6 @@ async def broadcast_to_apps(message: dict) -> None:
             dead.append(client)
     for d in dead:
         app_clients.discard(d)
-
-
-def _mask(value: str) -> str:
-    """Masque les chiffres d'un numéro pour les logs (RGPD).
-
-    Garde les 2 premiers et 2 derniers chiffres d'une suite, masque le reste.
-    Ex. ``tel:+33612345678`` -> ``tel:+33•••••••78``. Laisse les noms intacts.
-    """
-
-    def repl(m: re.Match) -> str:
-        digits = m.group(0)
-        if len(digits) <= 4:
-            return digits
-        return digits[:2] + "•" * (len(digits) - 4) + digits[-2:]
-
-    return re.sub(r"\d{3,}", repl, value)
 
 
 def _compose_context(profile: str, rag_context: str) -> str:
@@ -252,12 +232,9 @@ async def twilio_stream(ws: WebSocket) -> None:
             if hash_seen:
                 return
 
-            cut_match = _META_CUT_RE.search(full_text)
-            if cut_match is not None:
-                speakable = full_text[: cut_match.start()]
+            speakable = strip_metadata(full_text)
+            if len(speakable) < len(full_text):
                 hash_seen = True
-            else:
-                speakable = full_text
 
             pending = speakable[spoken_cursor:]
             if not pending.strip():

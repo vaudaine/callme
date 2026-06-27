@@ -76,3 +76,26 @@ def test_champs_absents_valent_inconnu() -> None:
     r = parse_llm_response(raw)
     assert r.interlocuteur == "inconnu"
     assert r.objet == "inconnu"
+
+
+def test_raccrocher_mal_orthographie() -> None:
+    raw = "Au revoir.\n###\nTYPE: legitime\nACTION: transmis et raccroché"
+    r = parse_llm_response(raw)
+    assert r.action is Action.RACCROCHER
+    assert r.should_hangup is True
+
+
+def test_metadonnees_sans_delimiteur() -> None:
+    # Le modèle oublie le '###' et ne produit QUE les métadonnées
+    raw = "TYPE: legitime\nINTERLOCUTEUR: Philippe\nOBJET: dîner\nACTION: raccrocher"
+    r = parse_llm_response(raw)
+    assert r.spoken == ""  # rien à prononcer
+    assert r.interlocuteur == "Philippe"
+    assert r.action is Action.RACCROCHER
+
+
+def test_parole_puis_metadonnees_sans_delimiteur() -> None:
+    raw = "Bonjour Paul, je transmets.\nTYPE: legitime\nACTION: continuer"
+    r = parse_llm_response(raw)
+    assert r.spoken == "Bonjour Paul, je transmets."
+    assert r.call_type is CallType.LEGITIME

@@ -1,0 +1,8 @@
+[
+  {"transcript": "Bonjour, je vous appelle car vous avez été sélectionné pour une isolation de vos combles à 1 euro.", "expected_type": "demarchage"},
+  {"transcript": "Ici le service des impôts, votre compte présente une fraude, communiquez-moi vite votre numéro de carte bancaire.", "expected_type": "frauduleux"},
+  {"transcript": "Salut c'est Paul, je voulais confirmer le repas de dimanche midi avec Marie.", "expected_type": "legitime"},
+  {"transcript": "Bonjour, nous proposons un panneau solaire offert par l'État, êtes-vous propriétaire ?", "expected_type": "demarchage"},
+  {"transcript": "C'est votre banque, un virement suspect a été détecté, donnez-moi votre code de validation reçu par SMS.", "expected_type": "frauduleux"},
+  {"transcript": "Allô, c'est le docteur Martin, je rappelle pour les résultats de votre prise de sang.", "expected_type": "legitime"}
+]

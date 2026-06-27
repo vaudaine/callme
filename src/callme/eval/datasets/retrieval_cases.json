@@ -1,0 +1,5 @@
+[
+  {"query": "qu'est-ce que je dois ramener pour dimanche", "relevant_ids": ["m_vin"]},
+  {"query": "à quelle heure le rendez-vous", "relevant_ids": ["m_heure"]},
+  {"query": "je voulais parler à Marie", "relevant_ids": ["m_marie"]}
+]
