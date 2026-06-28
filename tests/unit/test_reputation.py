@@ -93,3 +93,22 @@ def test_prefilter_signalement_humain_immediat() -> None:
     r = Reputation(phone="+33612345678")
     r.bump("frauduleux", manual=True)
     assert r.prefilter_verdict() == "frauduleux"
+
+
+def test_should_block_desactive_par_defaut() -> None:
+    r = Reputation(phone="+33612345678")
+    r.bump("frauduleux", manual=True)  # verdict = frauduleux
+    assert r.should_block(auto_filter=False) is False  # toggle off -> jamais
+
+
+def test_should_block_actif_et_mauvaise_reputation() -> None:
+    r = Reputation(phone="+33612345678")
+    r.bump("frauduleux", manual=True)
+    assert r.should_block(auto_filter=True) is True
+
+
+def test_should_block_actif_mais_reputation_ok() -> None:
+    r = Reputation(phone="+33612345678")
+    for _ in range(5):
+        r.bump("legitime")
+    assert r.should_block(auto_filter=True) is False

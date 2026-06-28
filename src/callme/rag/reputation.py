@@ -87,3 +87,18 @@ class Reputation:
             if pct.get(cls, 0.0) >= threshold:
                 return cls
         return None
+
+    def should_block(
+        self, *, auto_filter: bool, min_calls: int = 3, threshold: float = 75.0
+    ) -> bool:
+        """Faut-il raccrocher d'emblée sur ce numéro ?
+
+        Seulement si l'utilisateur a activé le filtrage auto (``auto_filter``) ET
+        que le verdict de pré-filtrage est indésirable. Sinon on ne bloque pas
+        (on se contente d'avertir ailleurs).
+        """
+        if not auto_filter:
+            return False
+        return (
+            self.prefilter_verdict(min_calls=min_calls, threshold=threshold) is not None
+        )

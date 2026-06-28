@@ -76,6 +76,9 @@ GOODBYE_DELAY = (
     2.5  # laisse le temps à la phrase d'au revoir d'être jouée (raccrochage gracieux)
 )
 GOODBYE_TEXT = "Je vous remercie de votre appel. Au revoir."
+# Filtrage automatique des numéros à mauvaise réputation (choix utilisateur).
+# Désactivé par défaut (on avertit seulement). AUTO_FILTER=1 -> raccrochage direct.
+AUTO_FILTER = os.environ.get("AUTO_FILTER") == "1"
 
 
 async def broadcast_to_apps(message: dict) -> None:
@@ -453,12 +456,20 @@ async def twilio_stream(ws: WebSocket) -> None:
                 )
 
                 # Pré-filtrage par réputation : si ce numéro est déjà connu comme
-                # indésirable, on en avertit l'agent (vigilance accrue). On ne
-                # bloque PAS automatiquement : l'humain reste juge.
+                # indésirable, on en avertit l'agent (vigilance accrue). Si le
+                # filtrage automatique est activé (AUTO_FILTER=1), on raccroche
+                # même d'emblée, sans solliciter le LLM.
                 prefilter_note = ""
                 if caller_phone and reputation:
                     try:
                         rep = reputation.get(caller_phone)
+                        if rep.should_block(auto_filter=AUTO_FILTER):
+                            verdict = rep.prefilter_verdict()
+                            log.info(
+                                f"🚫 Filtrage auto : « {verdict} » → raccrochage immédiat"
+                            )
+                            await hangup()
+                            break
                         verdict = rep.prefilter_verdict()
                         if verdict:
                             log.info(
