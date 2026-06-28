@@ -452,6 +452,25 @@ async def twilio_stream(ws: WebSocket) -> None:
                     f"Stream démarré : {stream_sid} | appelant : {_mask(caller_phone) if caller_phone else '?'}"
                 )
 
+                # Pré-filtrage par réputation : si ce numéro est déjà connu comme
+                # indésirable, on en avertit l'agent (vigilance accrue). On ne
+                # bloque PAS automatiquement : l'humain reste juge.
+                prefilter_note = ""
+                if caller_phone and reputation:
+                    try:
+                        rep = reputation.get(caller_phone)
+                        verdict = rep.prefilter_verdict()
+                        if verdict:
+                            log.info(
+                                f"⚠️  Réputation : numéro déjà classé « {verdict} »"
+                            )
+                            prefilter_note = (
+                                f"ATTENTION : ce numéro a déjà été classé « {verdict} » "
+                                "lors d'appels précédents. Sois particulièrement vigilant."
+                            )
+                    except Exception as e:
+                        log.warning(f"Lecture réputation échouée : {e}")
+
                 # Mémoire : on charge la FICHE de l'appelant (profil, fiable) et
                 # ses souvenirs RAG, et on injecte les deux. C'est le LLM qui
                 # salue naturellement. La récupération RAG fine, pilotée par la
@@ -479,8 +498,14 @@ async def twilio_stream(ws: WebSocket) -> None:
                                     )
                             except Exception as e:
                                 log.warning(f"Récupération mémoire échouée : {e}")
-                        # 3) Injection combinée
+                        # 3) Injection combinée (+ avertissement réputation)
                         combined = _compose_context(caller_profile, rag_ctx)
+                        if prefilter_note:
+                            combined = (
+                                f"{prefilter_note}\n\n{combined}"
+                                if combined
+                                else prefilter_note
+                            )
                         if combined:
                             pipeline.llm.reset_conversation(extra_context=combined)
                             preview = _mask(combined.replace("\n", " "))

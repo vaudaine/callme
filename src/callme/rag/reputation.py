@@ -64,3 +64,26 @@ class Reputation:
         if not pct:
             return None
         return max(pct, key=pct.get)
+
+    def prefilter_verdict(
+        self, *, min_calls: int = 3, threshold: float = 75.0
+    ) -> str | None:
+        """Verdict de pré-filtrage en début d'appel, ou None si on ne tranche pas.
+
+        On ne pré-filtre que si l'on a assez d'historique (``min_calls``) et qu'une
+        classe indésirable (frauduleux/démarchage) domine au-delà de ``threshold``
+        pour-cent. Un classement **humain** suffit à trancher même avec peu d'appels.
+        Renvoie ``"frauduleux"`` / ``"demarchage"`` à bloquer, sinon ``None``.
+        """
+        # Un signalement humain explicite fait foi immédiatement.
+        for cls in ("frauduleux", "demarchage"):
+            if self.manual[cls] > 0 and self.manual[cls] >= max(self.manual.values()):
+                return cls
+
+        if self.total_auto() < min_calls:
+            return None
+        pct = self.percentages(prefer_manual=False)
+        for cls in ("frauduleux", "demarchage"):
+            if pct.get(cls, 0.0) >= threshold:
+                return cls
+        return None

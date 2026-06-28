@@ -62,3 +62,34 @@ def test_aucune_donnee() -> None:
     r = Reputation(phone="+33612345678")
     assert r.percentages() == {}
     assert r.dominant() is None
+
+
+def test_prefilter_pas_assez_dappels() -> None:
+    r = Reputation(phone="+33612345678")
+    r.bump("demarchage")
+    r.bump("demarchage")  # seulement 2 appels < min_calls=3
+    assert r.prefilter_verdict() is None
+
+
+def test_prefilter_demarchage_domine() -> None:
+    r = Reputation(phone="+33612345678")
+    for _ in range(4):
+        r.bump("demarchage")
+    r.bump("legitime")  # 4/5 = 80% > 75%
+    assert r.prefilter_verdict() == "demarchage"
+
+
+def test_prefilter_pas_de_domination() -> None:
+    r = Reputation(phone="+33612345678")
+    for _ in range(2):
+        r.bump("demarchage")
+    for _ in range(2):
+        r.bump("legitime")  # 50/50 -> rien ne domine
+    assert r.prefilter_verdict() is None
+
+
+def test_prefilter_signalement_humain_immediat() -> None:
+    # Un seul signalement humain "frauduleux" suffit, même sans historique IA
+    r = Reputation(phone="+33612345678")
+    r.bump("frauduleux", manual=True)
+    assert r.prefilter_verdict() == "frauduleux"

@@ -83,7 +83,20 @@ def demander_precision(question: str) -> str:
 
 
 def main() -> None:
-    mcp.run()
+    """Lance le serveur MCP.
+
+    Transport choisi par la variable d'environnement ``MCP_TRANSPORT`` :
+      - ``stdio`` (défaut) : pour un client local (ex. Claude Desktop) ;
+      - ``sse`` : serveur HTTP/SSE, pour un client distant (ex. Claude.ai via une
+        URL exposée par ngrok/Tailscale). Hôte/port via ``MCP_HOST``/``MCP_PORT``.
+    """
+    transport = os.environ.get("MCP_TRANSPORT", "stdio")
+    if transport == "sse":
+        mcp.settings.host = os.environ.get("MCP_HOST", "0.0.0.0")
+        mcp.settings.port = int(os.environ.get("MCP_PORT", "8090"))
+        mcp.run(transport="sse")
+    else:
+        mcp.run()
 
 
 if __name__ == "__main__":
