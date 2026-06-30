@@ -34,6 +34,7 @@ from callme.rag.profile import build_summary_prompt
 from callme.rag.profile_store import CallerProfileStore
 from callme.rag.reputation_store import PhoneReputationStore
 from callme.rag.service import CallerMemory
+from callme.rag.settings_store import UserSettingsStore
 from callme.voip.audio import float16k_to_mulaw8k, mulaw8k_to_float16k, rms
 
 logging.basicConfig(
@@ -58,6 +59,7 @@ greeting_audio = None  # audio du message d'accueil, pré-synthétisé au démar
 memory = None  # mémoire des appelants (RAG) ; None si désactivée/indisponible
 profiles = None  # fiches appelants (profil évolutif) ; None si indisponible
 reputation = None  # réputation des numéros (compteurs par classe) ; None si indispo
+settings = None  # réglages par utilisateur (filtrage auto) ; None si indispo
 
 # Requête générique pour récupérer le contexte d'un appelant au tout début
 # de l'appel (avant qu'il ait parlé) : on cherche son identité / motif habituel.
@@ -76,9 +78,9 @@ GOODBYE_DELAY = (
     2.5  # laisse le temps à la phrase d'au revoir d'être jouée (raccrochage gracieux)
 )
 GOODBYE_TEXT = "Je vous remercie de votre appel. Au revoir."
-# Filtrage automatique des numéros à mauvaise réputation (choix utilisateur).
-# Désactivé par défaut (on avertit seulement). AUTO_FILTER=1 -> raccrochage direct.
-AUTO_FILTER = os.environ.get("AUTO_FILTER") == "1"
+# Le filtrage automatique est désormais une préférence PAR UTILISATEUR, lue dans
+# la table user_settings à chaque appel (plus de réglage global d'environnement).
+DEFAULT_OWNER = "default"  # mono-utilisateur pour l'instant
 
 
 async def broadcast_to_apps(message: dict) -> None:
@@ -133,7 +135,7 @@ async def lifespan(app: FastAPI):
 
     # Mémoire des appelants (RAG) : activée si DATABASE_URL est présente.
     # Repli gracieux : si le chargement échoue, le serveur continue SANS mémoire.
-    global memory, profiles, reputation
+    global memory, profiles, reputation, settings
     if os.environ.get("DATABASE_URL"):
         try:
             memory = CallerMemory.from_env()
@@ -154,6 +156,13 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             reputation = None
             log.warning(f"Réputation indisponible, on continue sans : {e}")
+        try:
+            settings = UserSettingsStore(os.environ["DATABASE_URL"])
+            settings.ensure_table()
+            log.info("⚙️  Réglages utilisateur activés")
+        except Exception as e:
+            settings = None
+            log.warning(f"Réglages indisponibles, on continue sans : {e}")
     else:
         log.info("Mémoire des appelants désactivée (pas de DATABASE_URL)")
     yield
@@ -462,8 +471,12 @@ async def twilio_stream(ws: WebSocket) -> None:
                 prefilter_note = ""
                 if caller_phone and reputation:
                     try:
+                        # Préférence de filtrage de l'utilisateur (table user_settings).
+                        auto_filter = False
+                        if settings:
+                            auto_filter = settings.get(DEFAULT_OWNER).auto_filter
                         rep = reputation.get(caller_phone)
-                        if rep.should_block(auto_filter=AUTO_FILTER):
+                        if rep.should_block(auto_filter=auto_filter):
                             verdict = rep.prefilter_verdict()
                             log.info(
                                 f"🚫 Filtrage auto : « {verdict} » → raccrochage immédiat"
@@ -653,6 +666,65 @@ async def app_stream(ws: WebSocket) -> None:
 @app.get("/health")
 async def health() -> dict:
     return {"status": "ok", "pipeline_ready": pipeline is not None}
+
+
+# ---------------------------------------------------------------------------
+#  API pour l'application : réputation et réglages
+# ---------------------------------------------------------------------------
+@app.get("/reputation/{phone}")
+async def get_reputation(phone: str) -> dict:
+    """Réputation d'un numéro : compteurs, pourcentages, classe dominante.
+
+    Alimente le pop-up de l'app (avertir le destinataire).
+    """
+    if not reputation:
+        return {"error": "réputation indisponible"}
+    rep = reputation.get(phone)
+    return {
+        "phone": rep.phone,
+        "auto": rep.auto,
+        "manual": rep.manual,
+        "total_auto": rep.total_auto(),
+        "total_manual": rep.total_manual(),
+        "percentages": rep.percentages(),
+        "dominant": rep.dominant(),
+    }
+
+
+@app.post("/reputation/{phone}")
+async def classify_reputation(phone: str, body: dict) -> dict:
+    """Classement MANUEL d'un numéro par l'utilisateur (bouton de l'app).
+
+    Corps attendu : ``{"classe": "frauduleux|demarchage|legitime|inconnu"}``.
+    """
+    if not reputation:
+        return {"error": "réputation indisponible"}
+    classe = (body or {}).get("classe", "")
+    reputation.bump(phone, classe, manual=True)
+    rep = reputation.get(phone)
+    return {"ok": True, "phone": rep.phone, "manual": rep.manual}
+
+
+@app.get("/settings")
+async def get_settings() -> dict:
+    """Réglages de l'utilisateur (filtrage auto)."""
+    if not settings:
+        return {"auto_filter": False, "persisted": False}
+    s = settings.get(DEFAULT_OWNER)
+    return {"auto_filter": s.auto_filter, "persisted": True}
+
+
+@app.post("/settings")
+async def update_settings(body: dict) -> dict:
+    """Met à jour les réglages (interrupteur de l'app).
+
+    Corps attendu : ``{"auto_filter": true|false}``.
+    """
+    if not settings:
+        return {"error": "réglages indisponibles"}
+    auto_filter = bool((body or {}).get("auto_filter", False))
+    s = settings.set_auto_filter(auto_filter, DEFAULT_OWNER)
+    return {"ok": True, "auto_filter": s.auto_filter}
 
 
 if __name__ == "__main__":
