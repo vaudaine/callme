@@ -55,6 +55,33 @@ class PhoneReputationStore:
             cur.execute(sql, (phone,))
             conn.commit()
 
+    def set_manual(self, phone: str, call_type: str) -> None:
+        """Fixe le classement MANUEL du numéro à une seule classe (idempotent).
+
+        Contrairement à :meth:`bump`, n'incrémente pas : met la classe choisie à
+        1 et remet les autres classes manuelles à 0. Recliquer la même classe ne
+        change rien ; choisir une autre classe bascule le vote. Les compteurs
+        automatiques (``auto_*``) ne sont pas touchés.
+        """
+        phone = normalize_phone(phone)
+        if not phone:
+            return
+        if call_type not in CLASSES:
+            call_type = "inconnu"
+        manual_cols = [f"manual_{c}" for c in CLASSES]
+        values = [1 if c == call_type else 0 for c in CLASSES]
+        col_list = ", ".join(manual_cols)
+        placeholders = ", ".join(["%s"] * len(CLASSES))
+        updates = ", ".join(f"{col} = EXCLUDED.{col}" for col in manual_cols)
+        sql = (
+            f"INSERT INTO {self.table} (phone, {col_list}) "
+            f"VALUES (%s, {placeholders}) "
+            f"ON CONFLICT (phone) DO UPDATE SET {updates}"
+        )
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(sql, (phone, *values))
+            conn.commit()
+
     def get(self, phone: str) -> Reputation:
         """Lit la réputation d'un numéro (compteurs à zéro si inconnu)."""
         phone = normalize_phone(phone)

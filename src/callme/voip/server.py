@@ -476,6 +476,18 @@ async def twilio_stream(ws: WebSocket) -> None:
                         if settings:
                             auto_filter = settings.get(DEFAULT_OWNER).auto_filter
                         rep = reputation.get(caller_phone)
+
+                        # Pousse la réputation à l'app (pop-up + classement manuel).
+                        await broadcast_to_apps(
+                            {
+                                "type": "call_start",
+                                "phone": caller_phone,
+                                "percentages": rep.percentages(),
+                                "dominant": rep.dominant(),
+                                "total": rep.total_auto() + rep.total_manual(),
+                            }
+                        )
+
                         if rep.should_block(auto_filter=auto_filter):
                             verdict = rep.prefilter_verdict()
                             log.info(
@@ -700,7 +712,8 @@ async def classify_reputation(phone: str, body: dict) -> dict:
     if not reputation:
         return {"error": "réputation indisponible"}
     classe = (body or {}).get("classe", "")
-    reputation.bump(phone, classe, manual=True)
+    # Classement manuel = choix unique et idempotent (on fixe, on n'incrémente pas).
+    reputation.set_manual(phone, classe)
     rep = reputation.get(phone)
     return {"ok": True, "phone": rep.phone, "manual": rep.manual}
 
