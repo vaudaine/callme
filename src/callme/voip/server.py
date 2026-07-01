@@ -363,6 +363,13 @@ async def twilio_stream(ws: WebSocket) -> None:
             return
 
         raw = "".join(response_tokens)
+        if not raw.strip():
+            # Transcription vide : le pipeline a court-circuité (bruit/souffle
+            # filtré par le VAD, aucune parole réelle). Ce n'est pas un vrai tour :
+            # on n'émet ni réponse, ni classification fantôme, ni décision. Sans
+            # ce garde-fou, chaque bruit bref déclenchait un tour « inconnu » à
+            # vide, en boucle.
+            return
         await speak_streaming(raw, final=True)  # vide la dernière phrase avant '#'
 
         r = parse_llm_response(raw)

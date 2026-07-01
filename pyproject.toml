@@ -81,6 +81,12 @@ addopts = "-ra -q --strict-markers"
 markers = [
     "integration: tests d'intégration (plus lents)",
 ]
+filterwarnings = [
+    # audioop est déprécié (retrait prévu Python 3.13) mais toujours utilisé par
+    # le pipeline audio. Avertissement bénin : on le masque pour garder une
+    # sortie de test propre.
+    "ignore:'audioop' is deprecated:DeprecationWarning",
+]
 
 [tool.coverage.run]
 source = ["callme"]
