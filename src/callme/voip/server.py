@@ -426,6 +426,20 @@ async def twilio_stream(ws: WebSocket) -> None:
                 }
             )
 
+        # Outil émis par le modèle : demande de rendez-vous à transmettre.
+        if r.rendezvous:
+            from callme.agent import dispatch as _dispatch
+
+            _dispatch(session, "proposer_rendez_vous", {"details": r.rendezvous})
+            log.info(f"📅 Rendez-vous demandé : {r.rendezvous}")
+            await broadcast_to_apps(
+                {
+                    "type": "rendezvous",
+                    "interlocuteur": r.interlocuteur,
+                    "details": r.rendezvous,
+                }
+            )
+
         # La décision transite par l'agent : la CallSession est l'autorité unique.
         # classifier (type) + raccrocher (signal de fin) -> session.should_hangup
         session.caller_id = caller_id(caller_phone, None) if caller_phone else None

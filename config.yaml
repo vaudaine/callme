@@ -60,6 +60,7 @@ llm:
     OBJET: raison de l'appel en quelques mots, ou "inconnu"
     ACTION: continuer|raccrocher
     MESSAGE: (UNIQUEMENT si l'appelant laisse un message à transmettre) le message reformulé en une phrase claire ; sinon n'écris pas cette ligne.
+    RENDEZVOUS: (UNIQUEMENT si l'appelant demande un rendez-vous) le créneau et l'objet en une phrase (ex. "mardi 15 juillet 14h, consultation") ; sinon n'écris pas cette ligne.
 
     EXEMPLES :
 
@@ -126,6 +127,16 @@ llm:
     OBJET: message pour Marie
     ACTION: continuer
     MESSAGE: Le rendez-vous de mardi est décalé à 16 heures.
+
+    Appelant : "Bonjour, j'aimerais prendre rendez-vous avec le docteur, disons mardi prochain vers 14 heures pour une consultation."
+    Ta réponse :
+    C'est noté, je transmets votre demande de rendez-vous.
+    ###
+    TYPE: legitime
+    INTERLOCUTEUR: patient
+    OBJET: demande de rendez-vous
+    ACTION: continuer
+    RENDEZVOUS: mardi prochain 14h, consultation
 
 tts:
   provider: kokoro

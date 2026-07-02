@@ -75,6 +75,13 @@ def prendre_message(texte: str) -> str:
 
 
 @mcp.tool()
+def proposer_rendez_vous(details: str) -> str:
+    """Note une demande de rendez-vous (créneau + objet) à transmettre à l'utilisateur."""
+    s = _session(None)
+    return dispatch(s, "proposer_rendez_vous", {"details": details}).content
+
+
+@mcp.tool()
 def demander_precision(question: str) -> str:
     """Renvoie une question à poser à l'appelant pour lever un doute."""
     s = _session(None)

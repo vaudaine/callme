@@ -135,3 +135,11 @@ def test_drive_decision_inconnu_ne_raccroche_pas() -> None:
     s = CallSession()
     assert drive_decision(s, "inconnu", end_call=False) is False
     assert s.is_decided() is False
+
+
+def test_proposer_rendez_vous() -> None:
+    s = CallSession()
+    res = dispatch(s, "proposer_rendez_vous", {"details": "mardi 14h, consultation"})
+    assert s.rendezvous == "mardi 14h, consultation"
+    assert "rendez-vous" in res.spoken.lower()
+    assert "proposer_rendez_vous" in s.trace

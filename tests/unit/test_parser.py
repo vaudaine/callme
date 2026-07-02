@@ -116,3 +116,20 @@ def test_message_absent_vaut_none() -> None:
     raw = "Bonjour.\n###\nTYPE: legitime\nACTION: continuer"
     r = parse_llm_response(raw)
     assert r.message is None
+
+
+def test_rendezvous_extrait() -> None:
+    raw = (
+        "C'est noté, je transmets votre demande de rendez-vous.\n###\n"
+        "TYPE: legitime\nINTERLOCUTEUR: patient\nACTION: continuer\n"
+        "RENDEZVOUS: mardi prochain 14h, consultation"
+    )
+    r = parse_llm_response(raw)
+    assert r.rendezvous == "mardi prochain 14h, consultation"
+    assert r.message is None
+
+
+def test_rendezvous_absent_vaut_none() -> None:
+    raw = "Bonjour.\n###\nTYPE: legitime\nACTION: continuer"
+    r = parse_llm_response(raw)
+    assert r.rendezvous is None

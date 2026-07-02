@@ -33,6 +33,7 @@ class CallSession:
     decided: bool = False
     should_hangup: bool = False
     message: str | None = None
+    rendezvous: str | None = None
     # Trace des outils appelés (utile pour l'éval et le debug)
     trace: list[str] = field(default_factory=list)
 
@@ -103,6 +104,23 @@ def prendre_message(session: CallSession, texte: str) -> ToolResult:
     return ToolResult(content="Message noté.", spoken="C'est noté, je transmettrai.")
 
 
+def proposer_rendez_vous(session: CallSession, details: str) -> ToolResult:
+    """Note un rendez-vous demandé par l'appelant (créneau + objet).
+
+    ``details`` est du texte libre décrivant le créneau et l'objet, tel que
+    formulé par l'appelant (ex. « mardi 15 juillet 14h — consultation »). Le
+    créneau n'est PAS réservé automatiquement ici : il est transmis à
+    l'utilisateur, qui confirmera. (La réservation réelle sur un calendrier via
+    un client MCP est une évolution ultérieure.)
+    """
+    session.rendezvous = details.strip()
+    session.trace.append("proposer_rendez_vous")
+    return ToolResult(
+        content="Rendez-vous noté.",
+        spoken="C'est noté, je transmets votre demande de rendez-vous.",
+    )
+
+
 def demander_precision(session: CallSession, question: str) -> ToolResult:
     """Pose une question pour lever un doute (l'appel continue)."""
     session.trace.append("demander_precision")
@@ -150,6 +168,13 @@ TOOL_SCHEMAS: list[dict] = [
         "parameters": _param({"texte": {"type": "string"}}, ["texte"]),
     },
     {
+        "name": "proposer_rendez_vous",
+        "description": "Note une demande de rendez-vous de l'appelant (créneau et "
+        "objet en texte libre). Ne réserve pas : transmet la demande à "
+        "l'utilisateur pour confirmation.",
+        "parameters": _param({"details": {"type": "string"}}, ["details"]),
+    },
+    {
         "name": "demander_precision",
         "description": "Pose une question à l'appelant pour lever un doute.",
         "parameters": _param({"question": {"type": "string"}}, ["question"]),
@@ -162,6 +187,7 @@ _HANDLERS: dict[str, Callable[..., ToolResult]] = {
     "raccrocher": raccrocher,
     "chercher_souvenir": chercher_souvenir,
     "prendre_message": prendre_message,
+    "proposer_rendez_vous": proposer_rendez_vous,
     "demander_precision": demander_precision,
 }
 
