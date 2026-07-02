@@ -66,13 +66,24 @@ class Reputation:
         return max(pct, key=pct.get)
 
     def prefilter_verdict(
-        self, *, min_calls: int = 3, threshold: float = 75.0
+        self,
+        *,
+        min_calls: int = 3,
+        threshold: float = 75.0,
+        structural_verdict: str | None = None,
     ) -> str | None:
         """Verdict de pré-filtrage en début d'appel, ou None si on ne tranche pas.
 
         On ne pré-filtre que si l'on a assez d'historique (``min_calls``) et qu'une
         classe indésirable (frauduleux/démarchage) domine au-delà de ``threshold``
         pour-cent. Un classement **humain** suffit à trancher même avec peu d'appels.
+
+        ``structural_verdict`` : signal externe basé sur un fait structurel du
+        numéro (ex. préfixe ARCEP réservé au démarchage, cf. :mod:`callme.rag.arcep`),
+        utilisé UNIQUEMENT si l'historique comportemental est insuffisant
+        (``total_auto() < min_calls``) et qu'aucun classement humain n'existe — un
+        historique réel, ou le choix d'un humain, prime sur une présomption
+        structurelle.
         Renvoie ``"frauduleux"`` / ``"demarchage"`` à bloquer, sinon ``None``.
         """
         # Un signalement humain explicite fait foi immédiatement.
@@ -80,16 +91,29 @@ class Reputation:
             if self.manual[cls] > 0 and self.manual[cls] >= max(self.manual.values()):
                 return cls
 
-        if self.total_auto() < min_calls:
+        if self.total_auto() >= min_calls:
+            pct = self.percentages(prefer_manual=False)
+            for cls in ("frauduleux", "demarchage"):
+                if pct.get(cls, 0.0) >= threshold:
+                    return cls
             return None
-        pct = self.percentages(prefer_manual=False)
-        for cls in ("frauduleux", "demarchage"):
-            if pct.get(cls, 0.0) >= threshold:
-                return cls
+
+        # Pas assez d'historique comportemental. Un classement humain déjà posé
+        # (même "legitime"/"inconnu") prime aussi sur la présomption structurelle.
+        if self.total_manual() > 0:
+            return None
+
+        if structural_verdict in ("frauduleux", "demarchage"):
+            return structural_verdict
         return None
 
     def should_block(
-        self, *, auto_filter: bool, min_calls: int = 3, threshold: float = 75.0
+        self,
+        *,
+        auto_filter: bool,
+        min_calls: int = 3,
+        threshold: float = 75.0,
+        structural_verdict: str | None = None,
     ) -> bool:
         """Faut-il raccrocher d'emblée sur ce numéro ?
 
@@ -100,5 +124,10 @@ class Reputation:
         if not auto_filter:
             return False
         return (
-            self.prefilter_verdict(min_calls=min_calls, threshold=threshold) is not None
+            self.prefilter_verdict(
+                min_calls=min_calls,
+                threshold=threshold,
+                structural_verdict=structural_verdict,
+            )
+            is not None
         )

@@ -112,3 +112,34 @@ def test_should_block_actif_mais_reputation_ok() -> None:
     for _ in range(5):
         r.bump("legitime")
     assert r.should_block(auto_filter=True) is False
+
+
+def test_structural_verdict_si_pas_dhistorique() -> None:
+    r = Reputation(phone="+33162345678")
+    assert r.prefilter_verdict(structural_verdict="demarchage") == "demarchage"
+
+
+def test_structural_verdict_ignore_si_aucun_signal() -> None:
+    r = Reputation(phone="+33612345678")
+    assert r.prefilter_verdict(structural_verdict=None) is None
+
+
+def test_structural_verdict_efface_par_historique_suffisant() -> None:
+    r = Reputation(phone="+33162345678")
+    for _ in range(2):
+        r.bump("demarchage")
+    for _ in range(2):
+        r.bump("legitime")  # 50/50, pas de domination, total_auto=4 >= 3
+    assert r.prefilter_verdict(structural_verdict="demarchage") is None
+
+
+def test_structural_verdict_efface_par_classement_humain() -> None:
+    r = Reputation(phone="+33162345678")
+    r.bump("legitime", manual=True)  # un humain dit "légitime"
+    assert r.prefilter_verdict(structural_verdict="demarchage") is None
+
+
+def test_should_block_avec_structural_verdict() -> None:
+    r = Reputation(phone="+33162345678")
+    assert r.should_block(auto_filter=True, structural_verdict="demarchage") is True
+    assert r.should_block(auto_filter=False, structural_verdict="demarchage") is False

@@ -30,6 +30,7 @@ from callme.guardrails import mask_phone as _mask
 from callme.guardrails import strip_metadata
 from callme.pipeline import create_pipeline_from_config
 from callme.rag import caller_id, chunk_conversation
+from callme.rag.arcep import is_arcep_demarchage_prefix
 from callme.rag.profile import build_summary_prompt
 from callme.rag.profile_store import CallerProfileStore
 from callme.rag.reputation_store import PhoneReputationStore
@@ -484,6 +485,14 @@ async def twilio_stream(ws: WebSocket) -> None:
                             auto_filter = settings.get(DEFAULT_OWNER).auto_filter
                         rep = reputation.get(caller_phone)
 
+                        # Signal structurel : préfixe ARCEP réservé au démarchage
+                        # (NPV). Tranche dès le premier appel, sans historique.
+                        structural_verdict = (
+                            "demarchage"
+                            if is_arcep_demarchage_prefix(caller_phone)
+                            else None
+                        )
+
                         # Pousse la réputation à l'app (pop-up + classement manuel).
                         await broadcast_to_apps(
                             {
@@ -495,21 +504,35 @@ async def twilio_stream(ws: WebSocket) -> None:
                             }
                         )
 
-                        if rep.should_block(auto_filter=auto_filter):
-                            verdict = rep.prefilter_verdict()
+                        if rep.should_block(
+                            auto_filter=auto_filter,
+                            structural_verdict=structural_verdict,
+                        ):
+                            verdict = rep.prefilter_verdict(
+                                structural_verdict=structural_verdict
+                            )
                             log.info(
                                 f"🚫 Filtrage auto : « {verdict} » → raccrochage immédiat"
                             )
                             await hangup()
                             break
-                        verdict = rep.prefilter_verdict()
+                        verdict = rep.prefilter_verdict(
+                            structural_verdict=structural_verdict
+                        )
                         if verdict:
+                            from_history = rep.prefilter_verdict() is not None
+                            source = (
+                                "d'appels précédents"
+                                if from_history
+                                else "d'un préfixe ARCEP réservé au démarchage (NPV)"
+                            )
                             log.info(
-                                f"⚠️  Réputation : numéro déjà classé « {verdict} »"
+                                f"⚠️  Réputation : numéro classé « {verdict} » "
+                                f"(source : {source})"
                             )
                             prefilter_note = (
-                                f"ATTENTION : ce numéro a déjà été classé « {verdict} » "
-                                "lors d'appels précédents. Sois particulièrement vigilant."
+                                f"ATTENTION : ce numéro a été classé « {verdict} » sur la "
+                                f"base {source}. Sois particulièrement vigilant."
                             )
                     except Exception as e:
                         log.warning(f"Lecture réputation échouée : {e}")
