@@ -7,7 +7,7 @@ On ne stocke JAMAIS le token ni le code en clair, seulement leur SHA-256.
 Le token en clair n'existe qu'un instant : généré au `redeem`, renvoyé une fois
 à l'app, puis seul son hash persiste.
 
-Connexions psycopg2 courtes (une par opération) : robuste aux coupures, et les
+Connexions psycopg courtes (une par opération) : robuste aux coupures, et les
 écritures sont rares (le chemin chaud de vérification passe par le cache mémoire
 de callme.auth, pas par ce module).
 """
@@ -18,8 +18,6 @@ import hashlib
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
-
-import psycopg2
 
 DATABASE_URL = os.environ.get(
     "DATABASE_URL", "postgresql://callme:callme@localhost:5432/callme"
@@ -54,7 +52,12 @@ class AuthStore:
         self.dsn = dsn
 
     def _connect(self):
-        return psycopg2.connect(self.dsn)
+        # Import paresseux (convention du projet, cf. rag/profile_store.py) :
+        # importer ce module ne doit pas exiger psycopg — la CI et les tests
+        # tournent sans l'extra [rag].
+        import psycopg
+
+        return psycopg.connect(self.dsn)
 
     def ensure_table(self) -> None:
         """Crée les tables si besoin (idempotent)."""
