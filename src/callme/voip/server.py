@@ -21,10 +21,32 @@ from xml.sax.saxutils import escape
 
 import numpy as np
 import uvicorn
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import Response
 
 from callme.agent import CallSession, drive_decision
+from callme.auth import (
+    authorize_ws,
+    enroll_allowed,
+    require_token,
+)
+from callme.auth import (
+    redeem as auth_redeem,
+)
+from callme.auth import (
+    refresh_loop as auth_refresh_loop,
+)
+from callme.auth import (
+    setup as auth_setup,
+)
+from callme.auth_store import RedeemError
 from callme.classification import parse_llm_response
 from callme.guardrails import mask_phone as _mask
 from callme.guardrails import strip_metadata
@@ -164,9 +186,17 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             settings = None
             log.warning(f"Réglages indisponibles, on continue sans : {e}")
+        try:
+            auth_setup()  # crée app_users/enrollment_codes + charge le cache
+            log.info("🔐 Authentification par token activée")
+        except Exception as e:
+            log.warning(f"Auth indisponible au démarrage, on réessaiera : {e}")
     else:
         log.info("Mémoire des appelants désactivée (pas de DATABASE_URL)")
+    # Rafraîchissement périodique du cache de tokens (survit aux hoquets DB).
+    auth_task = asyncio.create_task(auth_refresh_loop())
     yield
+    auth_task.cancel()
     pipeline.unload_all()
 
 
@@ -701,8 +731,12 @@ async def twilio_stream(ws: WebSocket) -> None:
 async def app_stream(ws: WebSocket) -> None:
     """Canal LÉGER texte-seul pour l'app : transcription en direct (aucun audio).
 
-    L'app se connecte à ws://<serveur>:8080/app-stream.
+    L'app se connecte à wss://<serveur>/app-stream avec un en-tête
+    Authorization: Bearer <token> (ou ?token=... en repli).
     """
+    if await authorize_ws(ws) is None:
+        await ws.close(code=1008)  # token invalide/manquant → handshake rejeté
+        return
     await ws.accept()
     app_clients.add(ws)
     log.info(f"App connectée au flux texte ({len(app_clients)} client(s))")
@@ -724,11 +758,33 @@ async def health() -> dict:
     return {"status": "ok", "pipeline_ready": pipeline is not None}
 
 
+@app.post("/enroll")
+async def enroll(body: dict, request: Request) -> dict:
+    """Échange un code d'enrôlement (usage unique, 15 min) contre un token.
+
+    Non authentifié (c'est l'amorçage), mais rate-limité par IP. Le vrai token
+    n'est renvoyé qu'ici, une seule fois ; l'app le stocke pour ses requêtes.
+    """
+    ip = request.client.host if request.client else "?"
+    if not enroll_allowed(ip):
+        raise HTTPException(
+            status_code=429, detail="trop de tentatives, réessaie plus tard"
+        )
+    code = str(body.get("code", "")).strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="code manquant")
+    try:
+        token = await auth_redeem(code)
+    except RedeemError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"token": token}
+
+
 # ---------------------------------------------------------------------------
 #  API pour l'application : réputation et réglages
 # ---------------------------------------------------------------------------
 @app.get("/reputation/{phone}")
-async def get_reputation(phone: str) -> dict:
+async def get_reputation(phone: str, _: str = Depends(require_token)) -> dict:
     """Réputation d'un numéro : compteurs, pourcentages, classe dominante.
 
     Alimente le pop-up de l'app (avertir le destinataire).
@@ -748,7 +804,9 @@ async def get_reputation(phone: str) -> dict:
 
 
 @app.post("/reputation/{phone}")
-async def classify_reputation(phone: str, body: dict) -> dict:
+async def classify_reputation(
+    phone: str, body: dict, _: str = Depends(require_token)
+) -> dict:
     """Classement MANUEL d'un numéro par l'utilisateur (bouton de l'app).
 
     Corps attendu : ``{"classe": "frauduleux|demarchage|legitime|inconnu"}``.
@@ -763,7 +821,7 @@ async def classify_reputation(phone: str, body: dict) -> dict:
 
 
 @app.get("/settings")
-async def get_settings() -> dict:
+async def get_settings(_: str = Depends(require_token)) -> dict:
     """Réglages de l'utilisateur (filtrage auto)."""
     if not settings:
         return {"auto_filter": False, "persisted": False}
@@ -772,7 +830,7 @@ async def get_settings() -> dict:
 
 
 @app.post("/settings")
-async def update_settings(body: dict) -> dict:
+async def update_settings(body: dict, _: str = Depends(require_token)) -> dict:
     """Met à jour les réglages (interrupteur de l'app).
 
     Corps attendu : ``{"auto_filter": true|false}``.

@@ -18,3 +18,4 @@ models/
 F5-TTS/
 models
 *.sh
+tokens.json
