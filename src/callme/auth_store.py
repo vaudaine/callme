@@ -19,9 +19,19 @@ import os
 import secrets
 from datetime import UTC, datetime, timedelta
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL", "postgresql://callme:callme@localhost:5432/callme"
-)
+
+def _database_url() -> str:
+    """URL de la base, lue au moment de la connexion (pas à l'import).
+
+    Le serveur charge .env au démarrage, APRÈS l'import de ce module : lire la
+    variable à l'import figeait l'ancienne valeur par défaut. Pas de mot de
+    passe par défaut dans le code : il vit uniquement dans .env.
+    """
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL manquante : la définir dans .env")
+    return url
+
 
 # Alphabet lisible : sans caractères ambigus (pas de 0/O/1/I/L).
 _CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -48,8 +58,8 @@ def _gen_code() -> str:
 
 
 class AuthStore:
-    def __init__(self, dsn: str = DATABASE_URL):
-        self.dsn = dsn
+    def __init__(self, dsn: str | None = None):
+        self.dsn = dsn  # None : DATABASE_URL lue à chaque connexion
 
     def _connect(self):
         # Import paresseux (convention du projet, cf. rag/profile_store.py) :
@@ -57,7 +67,7 @@ class AuthStore:
         # tournent sans l'extra [rag].
         import psycopg
 
-        return psycopg.connect(self.dsn)
+        return psycopg.connect(self.dsn or _database_url())
 
     def ensure_table(self) -> None:
         """Crée les tables si besoin (idempotent)."""

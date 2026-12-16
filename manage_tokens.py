@@ -14,12 +14,26 @@ On ne stocke jamais le token ni le code en clair (seulement leur hash SHA-256).
 Une revocation prend effet au plus tard apres ~30 s (rafraichissement du cache).
 """
 
+import os
 import sys
 
 from callme.auth_store import store
 
 
+def _load_dotenv(path: str = ".env") -> None:
+    """Charge .env (DATABASE_URL) sans écraser l'environnement existant."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, _, value = line.partition("=")
+                os.environ.setdefault(key.strip(), value.strip())
+
+
 def main() -> None:
+    _load_dotenv()
     store.ensure_table()
     args = sys.argv
     if len(args) == 3 and args[1] == "issue":

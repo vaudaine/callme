@@ -1,6 +1,8 @@
 # Postgres + pgvector en local, pour la mémoire des appelants (brique RAG).
 # Démarrer :  docker compose up -d
-# La base est accessible sur localhost:5432 (voir DATABASE_URL dans .env).
+# La base n'écoute QUE sur localhost:5432 (voir DATABASE_URL dans .env) : elle
+# n'est joignable ni depuis le réseau local ni depuis le tunnel WireGuard.
+# Le mot de passe vient de .env (POSTGRES_PASSWORD), jamais du dépôt.
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -8,10 +10,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: callme
-      POSTGRES_PASSWORD: callme
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans .env}
       POSTGRES_DB: callme
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - callme_pgdata:/var/lib/postgresql/data
     healthcheck:

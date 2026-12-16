@@ -88,8 +88,8 @@ Deux sources complémentaires, par appelant :
 
 ```bash
 pip install -e ".[rag]"     # LlamaIndex + sentence-transformers + pgvector
-docker compose up -d        # Postgres + pgvector en local
-cp .env.example .env        # DATABASE_URL, EMBEDDING_MODEL, RERANK, AUTO_FILTER
+cp .env.example .env        # POSTGRES_PASSWORD, DATABASE_URL, EMBEDDING_MODEL…
+docker compose up -d        # Postgres + pgvector, sur localhost uniquement
 ```
 
 La mémoire est **optionnelle** (activée si `DATABASE_URL` présente) avec repli

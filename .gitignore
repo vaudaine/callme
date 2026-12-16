@@ -3,7 +3,6 @@ __pycache__/
 .venv/
 venv/
 env/
-.env
 .ruff_cache/
 .pytest_cache/
 .coverage
@@ -18,4 +17,51 @@ models/
 F5-TTS/
 models
 *.sh
+
+# ── Fichiers sensibles : ne jamais publier ─────────────────────────
+# Secrets et configuration locale (seul le modèle .env.example est versionné)
+.env
+.env.*
+!.env.example
 tokens.json
+secrets/
+*.secret
+
+# Clés privées et certificats
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Identifiants Google / OAuth (couche 2 : agenda)
+*.keys.json
+credentials*.json
+client_secret*.json
+
+# WireGuard (contient des clés privées)
+wg*.conf
+
+# Données d'appels : voix et transcriptions des appelants (données personnelles)
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.m4a
+recordings/
+transcripts/
+*.log
+logs/
+
+# Bases de données et sauvegardes
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+*.bak
+backups/
+
+# Surcharges Docker locales (peuvent contenir des mots de passe)
+docker-compose.override.yml
